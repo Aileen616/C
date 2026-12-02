@@ -1,0 +1,36 @@
+build
+mx.scratch
+!.settings
+
+# 本地工具缓存、签名文件和 Pico 的实际连接配置
+__pycache__/
+*.py[cod]
+node_modules/
+.env
+.env.local
+*.keystore
+*.jks
+/tools/pico2w/config.py
+/android/releases/
+
+# Keil 编译产物；保留链接脚本
+*.uvguix.*
+/MDK-ARM/C/*
+!/MDK-ARM/C/*.sct
+
+# 串口屏的可编辑工程、资源和测试输入
+/output/*
+!/output/hmi-small/
+/output/hmi-small/*
+!/output/hmi-small/C__.HMI
+!/output/hmi-small/C___240x320.png
+!/output/hmi-small/Telemetry24.zi
+!/output/hmi-small/Program.s
+!/output/hmi-small/page_init.txt
+!/output/hmi-small/*.py
+!/output/hmi-small/fixture_*.bin
+!/output/hmi-small/README.txt
+
+# 引脚表生成脚本
+/outputs/*/*
+!/outputs/*/*.mjs

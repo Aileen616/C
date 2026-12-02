@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>H7 小车遥控</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="identity"><div class="mark" aria-hidden="true">H7</div><h1>小车遥控</h1></div>
+    <span id="link-state" class="status" role="status"><i></i>未连接</span>
+  </header>
+  <section class="connection" aria-label="蓝牙连接">
+    <label class="field" for="devices">蓝牙设备<select id="devices"><option value="">选择已配对设备</option></select></label>
+    <button id="connect" class="primary" type="button">连接</button>
+    <div class="device-tools">
+      <button id="refresh" type="button">刷新设备</button>
+      <button id="settings" type="button">系统配对 ↗</button>
+    </div>
+  </section>
+  <p id="notice" class="notice" aria-live="polite"></p>
+
+  <section class="panel drive" aria-labelledby="drive-title">
+    <div class="section-heading"><h2 id="drive-title">驾驶</h2><span id="drive-state">等待连接</span></div>
+    <div class="levels" role="group" aria-label="PWM 档位">
+      <button data-level="1" aria-pressed="true">低档 <span>12.5%</span></button>
+      <button data-level="2" aria-pressed="false">中档 <span>37.5%</span></button>
+      <button data-level="3" aria-pressed="false">高档 <span>50%</span></button>
+    </div>
+    <div class="direction-pad" role="group" aria-label="按住方向运行，松手停车">
+      <button data-dir="7" disabled><b>↖</b><span>左前</span></button>
+      <button data-dir="1" disabled><b>↑</b><span>前进</span></button>
+      <button data-dir="8" disabled><b>↗</b><span>右前</span></button>
+      <button data-dir="3" disabled><b>←</b><span>左移</span></button>
+      <button id="stop" class="stop" disabled><b>■</b><span>停车</span></button>
+      <button data-dir="4" disabled><b>→</b><span>右移</span></button>
+      <button data-dir="9" disabled><b>↙</b><span>左后</span></button>
+      <button data-dir="2" disabled><b>↓</b><span>后退</span></button>
+      <button data-dir="10" disabled><b>↘</b><span>右后</span></button>
+    </div>
+    <div class="turns">
+      <button data-dir="5" disabled><b>↺</b><span>左旋</span></button>
+      <button data-dir="6" disabled><b>↻</b><span>右旋</span></button>
+    </div>
+    <p class="hint">按住运行，松手停车。换向或换档前先松手。</p>
+  </section>
+
+  <details id="calibration" class="panel calibration" open>
+    <summary><span>车轮校准</span><small id="config-state">待应用</small></summary>
+    <div class="wheel-grid" id="wheels">
+      <div class="wheel" data-bit="4"><strong>左前</strong><label><input type="checkbox" class="mask" checked>启用</label><label><input type="checkbox" class="invert">反向</label></div>
+      <div class="wheel" data-bit="2"><strong>右前</strong><label><input type="checkbox" class="mask" checked>启用</label><label><input type="checkbox" class="invert">反向</label></div>
+      <div class="wheel" data-bit="1"><strong>左后</strong><label><input type="checkbox" class="mask" checked>启用</label><label><input type="checkbox" class="invert">反向</label></div>
+      <div class="wheel" data-bit="8"><strong>右后</strong><label><input type="checkbox" class="mask" checked>启用</label><label><input type="checkbox" class="invert">反向</label></div>
+    </div>
+    <button id="apply" class="apply" disabled>应用轮组配置</button>
+  </details>
+
+  <section class="panel encoder" aria-labelledby="encoder-title">
+    <div class="section-heading"><h2 id="encoder-title">编码器计数</h2><button id="read" disabled>读取</button></div>
+    <dl>
+      <div><dt>左前</dt><dd>—</dd></div><div><dt>右前</dt><dd>—</dd></div>
+      <div><dt>左后</dt><dd>—</dd></div><div><dt>右后</dt><dd>—</dd></div>
+    </dl>
+  </section>
+</main>
+</body>
+</html>

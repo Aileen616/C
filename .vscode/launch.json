@@ -1,0 +1,56 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "stgdbtarget",
+            "request": "launch",
+            "name": "STM32Cube: DAPLink (OpenOCD)",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "DAPLink: 编译 Debug",
+            "deviceName": "STM32H743VGT6",
+            "gdb": "${env:LOCALAPPDATA}/stm32cube/bundles/gnu-gdb-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
+            "program": "${workspaceFolder}/build/Debug/C.elf",
+            "serverExe": "openocd.exe",
+            "serverCwd": "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.externaltools.openocd.win32_2.4.300.202509300731/tools/bin",
+            "serverParameters": [
+                "-s",
+                "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.debug.openocd_2.3.200.202510310951/resources/openocd/st_scripts",
+                "-f",
+                "${workspaceFolder}/.vscode/openocd-daplink.cfg",
+                "-c",
+                "bindto 127.0.0.1",
+                "-c",
+                "gdb_port 3333"
+            ],
+            "serverHost": "127.0.0.1",
+            "serverPortRegExp": "Listening on port (\\d+) for gdb connections",
+            "initCommands": [
+                "monitor reset halt"
+            ],
+            "preRunCommands": [
+                "monitor reset halt"
+            ],
+            "runEntry": "main",
+            "imagesAndSymbols": [
+                {
+                    "imageFileName": "${workspaceFolder}/build/Debug/C.elf",
+                    "symbolFileName": "${workspaceFolder}/build/Debug/C.elf"
+                }
+            ]
+        },
+        {
+            "type": "stlinkgdbtarget",
+            "request": "launch",
+            "name": "STM32Cube: Launch ST-Link GDB Server",
+            "origin": "snippet",
+            "cwd": "${workspaceFolder}",
+            "preBuild": "${command:st-stm32-ide-debug-launch.build}",
+            "runEntry": "main",
+            "imagesAndSymbols": [
+                {
+                    "imageFileName": "${command:st-stm32-ide-debug-launch.get-projects-binary-from-context1}"
+                }
+            ]
+        }
+    ]
+}

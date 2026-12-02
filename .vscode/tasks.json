@@ -1,0 +1,90 @@
+{
+    "version": "2.0.0",
+    "options": {
+        "cwd": "${workspaceFolder}"
+    },
+    "tasks": [
+        {
+            "label": "DAPLink: 配置 Debug",
+            "type": "process",
+            "command": "${env:LOCALAPPDATA}/stm32cube/bundles/cmake/4.4.3+st.1/bin/cmake.exe",
+            "args": [
+                "--preset",
+                "Debug"
+            ],
+            "options": {
+                "env": {
+                    "PATH": "${env:LOCALAPPDATA}/stm32cube/bundles/gnu-tools-for-stm32/14.3.1+st.2/bin;${env:LOCALAPPDATA}/stm32cube/bundles/ninja/1.13.2+st.1/bin;${env:PATH}"
+                }
+            },
+            "hide": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "DAPLink: 编译 Debug",
+            "type": "process",
+            "command": "${env:LOCALAPPDATA}/stm32cube/bundles/cmake/4.4.3+st.1/bin/cmake.exe",
+            "args": [
+                "--build",
+                "--preset",
+                "Debug"
+            ],
+            "dependsOn": "DAPLink: 配置 Debug",
+            "problemMatcher": []
+        },
+        {
+            "label": "DAPLink: 检查连接",
+            "type": "process",
+            "command": "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.externaltools.openocd.win32_2.4.300.202509300731/tools/bin/openocd.exe",
+            "args": [
+                "-s",
+                "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.debug.openocd_2.3.200.202510310951/resources/openocd/st_scripts",
+                "-f",
+                ".vscode/openocd-daplink.cfg",
+                "-c",
+                "init",
+                "-c",
+                "mdw 0x5C001000 1",
+                "-c",
+                "flash probe 0",
+                "-c",
+                "shutdown"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "DAPLink: 编译、烧录并校验",
+            "type": "process",
+            "command": "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.externaltools.openocd.win32_2.4.300.202509300731/tools/bin/openocd.exe",
+            "args": [
+                "-s",
+                "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.debug.openocd_2.3.200.202510310951/resources/openocd/st_scripts",
+                "-f",
+                ".vscode/openocd-daplink.cfg",
+                "-c",
+                "program build/Debug/C.elf verify reset exit"
+            ],
+            "dependsOn": "DAPLink: 编译 Debug",
+            "problemMatcher": []
+        },
+        {
+            "label": "WCH-LinkW 无线: 编译、烧录并校验",
+            "type": "process",
+            "command": "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.externaltools.openocd.win32_2.4.300.202509300731/tools/bin/openocd.exe",
+            "args": [
+                "-s",
+                "D:/STM32CubeIDE/STM32CubeIDE_2.0.0/STM32CubeIDE/plugins/com.st.stm32cube.ide.mcu.debug.openocd_2.3.200.202510310951/resources/openocd/st_scripts",
+                "-f",
+                ".vscode/openocd-daplink.cfg",
+                "-c",
+                "cmsis-dap backend usb_bulk",
+                "-c",
+                "cmsis-dap vid_pid 0x1a86 0x8012",
+                "-c",
+                "program build/Debug/C.elf verify reset exit"
+            ],
+            "dependsOn": "DAPLink: 编译 Debug",
+            "problemMatcher": []
+        }
+    ]
+}
