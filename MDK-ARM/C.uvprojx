@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_PWR_LDO_SUPPLY,USE_HAL_DRIVER,STM32H743xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../USB_DEVICE/App;../USB_DEVICE/Target;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include</IncludePath>
+              <IncludePath>../Core/Inc;../App;../USB_DEVICE/App;../USB_DEVICE/Target;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -392,6 +392,56 @@
           </Files>
         </Group>
         <Group>
+          <GroupName>Application/User/App</GroupName>
+          <Files>
+            <File>
+              <FileName>motor.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/motor.c</FilePath>
+            </File>
+            <File>
+              <FileName>bluetooth.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/bluetooth.c</FilePath>
+            </File>
+            <File>
+              <FileName>imu.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/imu.c</FilePath>
+            </File>
+            <File>
+              <FileName>hmi.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/hmi.c</FilePath>
+            </File>
+            <File>
+              <FileName>tracking.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/tracking.c</FilePath>
+            </File>
+            <File>
+              <FileName>line_follow.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/line_follow.c</FilePath>
+            </File>
+            <File>
+              <FileName>station_route.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/station_route.c</FilePath>
+            </File>
+            <File>
+              <FileName>usb_debug.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/usb_debug.c</FilePath>
+            </File>
+            <File>
+              <FileName>pico_link.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/pico_link.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
           <GroupName>Application/User/Core</GroupName>
           <Files>
             <File>
@@ -410,11 +460,6 @@
               <FilePath>../Core/Src/spi.c</FilePath>
             </File>
             <File>
-              <FileName>imu.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../Core/Src/imu.c</FilePath>
-            </File>
-            <File>
               <FileName>tim.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/tim.c</FilePath>
@@ -423,21 +468,6 @@
               <FileName>usart.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/usart.c</FilePath>
-            </File>
-            <File>
-              <FileName>hmi.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../Core/Src/hmi.c</FilePath>
-            </File>
-            <File>
-              <FileName>tracking.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../Core/Src/tracking.c</FilePath>
-            </File>
-            <File>
-              <FileName>usb_debug.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../Core/Src/usb_debug.c</FilePath>
             </File>
             <File>
               <FileName>usb_device.c</FileName>
@@ -458,16 +488,6 @@
               <FileName>usbd_conf.c</FileName>
               <FileType>1</FileType>
               <FilePath>../USB_DEVICE/Target/usbd_conf.c</FilePath>
-            </File>
-            <File>
-              <FileName>motor.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../Core/Src/motor.c</FilePath>
-            </File>
-            <File>
-              <FileName>bluetooth.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>../Core/Src/bluetooth.c</FilePath>
             </File>
             <File>
               <FileName>stm32h7xx_it.c</FileName>

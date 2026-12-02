@@ -7,7 +7,7 @@ const out = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(out, '../..');
 const filename = 'H7引脚与外设对应表_2026-12-01.xlsx';
 const sources = {};
-for (const file of ['C.ioc','Core/Inc/main.h','Core/Inc/motor.h','Core/Src/gpio.c','Core/Src/tim.c','Core/Src/spi.c','Core/Src/usart.c','Core/Src/main.c','Core/Src/motor.c','Core/Src/imu.c','Core/Src/pico_link.c','Core/Inc/usb_debug.h','Core/Inc/hmi.h','tools/pico2w/README.md','tools/pico2w/main.py','CMakeLists.txt','USB_DEVICE/Target/usbd_conf.c']) {
+for (const file of ['C.ioc','Core/Inc/main.h','App/motor.h','Core/Src/gpio.c','Core/Src/tim.c','Core/Src/spi.c','Core/Src/usart.c','Core/Src/main.c','App/motor.c','App/imu.c','App/pico_link.c','App/usb_debug.h','App/hmi.h','tools/pico2w/README.md','tools/pico2w/main.py','CMakeLists.txt','USB_DEVICE/Target/usbd_conf.c']) {
   sources[file] = await fs.readFile(path.join(root, file), 'utf8');
 }
 const ioc = Object.fromEntries(sources['C.ioc'].split(/\r?\n/).filter(s => s.includes('=')).map(s => {
@@ -34,7 +34,7 @@ function add(module,pin,direction,connection,remark,refs,override) {
   rows.push([module,pin,signal,p.label||'—',direction,connection,remark]);
   citations.push([ref('C.ioc',p.prefix.replaceAll(' ', '\\ ')+'.Signal='), ...refs]);
 }
-const pico=[ref('Core/Src/pico_link.c','void PicoLink_Init'),ref('tools/pico2w/main.py','tx=machine.Pin(12)'),ref('tools/pico2w/README.md','| GP12 /')];
+const pico=[ref('App/pico_link.c','void PicoLink_Init'),ref('tools/pico2w/main.py','tx=machine.Pin(12)'),ref('tools/pico2w/README.md','| GP12 /')];
 add('Pico 2 W','PB10','输出','Pico GP1 / UART0 RX','AF7，上拉；H7 排针 H2-14',pico);
 add('Pico 2 W','PB11','输入','Pico GP12 / UART0 TX','AF7，上拉；H7 排针 H2-11',pico);
 const uart=[ref('Core/Src/usart.c','void HAL_UART_MspInit')];
@@ -48,9 +48,9 @@ const spi=[ref('Core/Src/spi.c','void HAL_SPI_MspInit')];
 add('BMI088 IMU','PE12','输出','IMU SCK','AF5，无上下拉；SPI4 时钟',spi);
 add('BMI088 IMU','PE6','输出','IMU SDI / MOSI','AF5，无上下拉；H7 发送',spi);
 add('BMI088 IMU','PE5','输入','IMU SDO / MISO','AF5，无上下拉；H7 接收',spi);
-add('BMI088 IMU','PC0','输出','陀螺仪 CS_G','推挽；低有效，空闲高',[ref('Core/Src/imu.c','static bool transfer')]);
-add('BMI088 IMU','PA4','输出','加速度计 CS_A','推挽；保持高，加速度计未采集',[ref('Core/Src/imu.c','PA4 保持高电平')]);
-add('BMI088 IMU','PD4','输入','陀螺仪 INT3','上升沿中断，下拉；新数据通知',[ref('Core/Src/gpio.c','GPIO_MODE_IT_RISING'),ref('Core/Src/imu.c','GYRO_REG_INT_MAP')]);
+add('BMI088 IMU','PC0','输出','陀螺仪 CS_G','推挽；低有效，空闲高',[ref('App/imu.c','static bool transfer')]);
+add('BMI088 IMU','PA4','输出','加速度计 CS_A','推挽；保持高，加速度计未采集',[ref('App/imu.c','PA4 保持高电平')]);
+add('BMI088 IMU','PD4','输入','陀螺仪 INT3','上升沿中断，下拉；新数据通知',[ref('Core/Src/gpio.c','GPIO_MODE_IT_RISING'),ref('App/imu.c','GYRO_REG_INT_MAP')]);
 
 const wheels=[
   {name:'左前轮 U5',pins:['PE3','PE4','PA6','PA15','PB3'],timer:'TIM2',af:1,tag:'U5 左前'},
@@ -59,7 +59,7 @@ const wheels=[
   {name:'右后轮 U8',pins:['PC5','PD10','PB1','PC6','PC7'],timer:'TIM8',af:3,tag:'U8 右后'}
 ];
 for (const w of wheels) {
-  const refs=[ref('Core/Src/motor.c',w.tag),ref('Core/Src/tim.c','void HAL_TIM_Encoder_MspInit'),ref('Core/Src/gpio.c','void MX_GPIO_Init')];
+  const refs=[ref('App/motor.c',w.tag),ref('Core/Src/tim.c','void HAL_TIM_Encoder_MspInit'),ref('Core/Src/gpio.c','void MX_GPIO_Init')];
   add(w.name,w.pins[0],'输出','电机驱动 IN1','推挽，无上下拉；初始高',refs);
   add(w.name,w.pins[1],'输出','电机驱动 IN2','推挽，无上下拉；初始高',refs);
   add(w.name,w.pins[2],'输出','电机驱动 PWM','AF2；20 kHz，启动占空比 0',refs);
@@ -163,10 +163,10 @@ const interfaces=[
 detail.getRange('B8:E18').values=interfaces;
 detail.getRange('B8:E18').format.wrapText=true;
 detail.getRange('B8:E18').format.rowHeight=14;
-note(detail,'B8','来源：'+ref('Core/Src/pico_link.c','void PicoLink_Init')+'；'+ref('Core/Src/usart.c','void MX_UART7_Init')+'；'+ref('Core/Src/usart.c','void MX_UART8_Init')+'；'+ref('Core/Src/usart.c','void MX_USART2_UART_Init'));
+note(detail,'B8','来源：'+ref('App/pico_link.c','void PicoLink_Init')+'；'+ref('Core/Src/usart.c','void MX_UART7_Init')+'；'+ref('Core/Src/usart.c','void MX_UART8_Init')+'；'+ref('Core/Src/usart.c','void MX_USART2_UART_Init'));
 note(detail,'B12','来源：'+ref('Core/Src/spi.c','void MX_SPI4_Init')+'；'+ref('C.ioc','RCC.SPI45Freq_Value=')+'。250 kHz = 32 MHz / 128。');
 note(detail,'B13','来源：'+ref('Core/Src/tim.c','void MX_TIM3_Init')+'；'+ref('C.ioc','RCC.Tim2OutputFreq_Value=')+'。20 kHz = 64 MHz / (PSC+1) / (ARR+1)。');
-note(detail,'B14','来源：'+ref('Core/Src/motor.c','static const WheelPins')+'；'+ref('Core/Src/tim.c','void MX_TIM1_Init')+'；'+ref('Core/Inc/motor.h','原始 AB 四倍频计数'));
+note(detail,'B14','来源：'+ref('App/motor.c','static const WheelPins')+'；'+ref('Core/Src/tim.c','void MX_TIM1_Init')+'；'+ref('App/motor.h','原始 AB 四倍频计数'));
 note(detail,'B18','来源：'+ref('C.ioc','PA13\\ (JTMS/SWDIO).Mode=')+'；'+ref('Core/Src/tim.c','PB3 (JTDO/TRACESWO)'));
 section(detail,20,'Pico 2 W 当前四线接线');
 header(detail,'B22:E22',['H7 信号','H7 板上排针','Pico 端（物理脚号）','用途 / 接线说明']);
@@ -192,9 +192,9 @@ const exceptions=[
 detail.getRange('B31:E36').values=exceptions;
 detail.getRange('B31:E36').format.wrapText=true;
 detail.getRange('B31:E36').format.rowHeight=14;
-note(detail,'B31','来源：'+ref('Core/Inc/usb_debug.h','默认不启用旧 USB CDC')+'；'+ref('USB_DEVICE/Target/usbd_conf.c','PA11     ------>')+'；'+ref('Core/Src/main.c','PicoLink_Init();')+'；CMakeLists.txt 构建源文件列表。');
-note(detail,'B32','来源：'+ref('Core/Src/imu.c','PA4 保持高电平'));
-note(detail,'B33','来源：'+ref('Core/Src/motor.c','STBY 接至 VCC'));
+note(detail,'B31','来源：'+ref('App/usb_debug.h','默认不启用旧 USB CDC')+'；'+ref('USB_DEVICE/Target/usbd_conf.c','PA11     ------>')+'；'+ref('Core/Src/main.c','PicoLink_Init();')+'；CMakeLists.txt 构建源文件列表。');
+note(detail,'B32','来源：'+ref('App/imu.c','PA4 保持高电平'));
+note(detail,'B33','来源：'+ref('App/motor.c','STBY 接至 VCC'));
 note(detail,'B34','来源：'+ref('tools/pico2w/README.md','可选第五根线'));
 note(detail,'B35','来源：'+ref('tools/pico2w/README.md','- 烧录：115200'));
 note(detail,'B36','来源：'+ref('tools/pico2w/README.md','两块板各自供电'));

@@ -353,6 +353,7 @@
         <option>
           <name>CCIncludePath2</name>
           <state>$PROJ_DIR$/../Core/Inc</state>
+          <state>$PROJ_DIR$/../App</state>
           <state>$PROJ_DIR$/../USB_DEVICE/App</state>
           <state>$PROJ_DIR$/../USB_DEVICE/Target</state>
           <state>$PROJ_DIR$/../Middlewares/ST/STM32_USB_Device_Library/Core/Inc</state>
@@ -1083,6 +1084,36 @@
     <group>
       <name>User</name>
       <group>
+        <name>App</name>
+        <file>
+          <name>$PROJ_DIR$/../App/motor.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/bluetooth.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/imu.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/hmi.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/tracking.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/line_follow.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/station_route.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/usb_debug.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/pico_link.c</name>
+        </file>
+      </group>
+      <group>
         <name>Core</name>
         <file>
           <name>$PROJ_DIR$/../Core/Src/main.c</name>
@@ -1094,22 +1125,10 @@
           <name>$PROJ_DIR$/../Core/Src/spi.c</name>
         </file>
         <file>
-          <name>$PROJ_DIR$/../Core/Src/imu.c</name>
-        </file>
-        <file>
           <name>$PROJ_DIR$/../Core/Src/tim.c</name>
         </file>
         <file>
           <name>$PROJ_DIR$/../Core/Src/usart.c</name>
-        </file>
-        <file>
-          <name>$PROJ_DIR$/../Core/Src/hmi.c</name>
-        </file>
-        <file>
-          <name>$PROJ_DIR$/../Core/Src/tracking.c</name>
-        </file>
-        <file>
-          <name>$PROJ_DIR$/../Core/Src/usb_debug.c</name>
         </file>
         <file>
           <name>$PROJ_DIR$/../USB_DEVICE/App/usb_device.c</name>
@@ -1122,12 +1141,6 @@
         </file>
         <file>
           <name>$PROJ_DIR$/../USB_DEVICE/Target/usbd_conf.c</name>
-        </file>
-        <file>
-          <name>$PROJ_DIR$/../Core/Src/motor.c</name>
-        </file>
-        <file>
-          <name>$PROJ_DIR$/../Core/Src/bluetooth.c</name>
         </file>
         <file>
           <name>$PROJ_DIR$/../Core/Src/stm32h7xx_it.c</name>

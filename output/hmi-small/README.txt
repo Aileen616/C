@@ -24,7 +24,7 @@ C__ 小屏幕迁移 — 2026-11-28
 - 按钮使用 page0 的控件 ID 1、2、3，仅弹起时发送 65 00 ID 00 FF FF FF。
 
 H7 部分：
-- 已修改 Core/Src/hmi.c 和 Core/Inc/hmi.h，保持原大屏兼容。
+- 已修改 App/hmi.c 和 App/hmi.h，保持原大屏兼容。
 - Debug 编译通过，镜像 76144 字节。
 - C_H7_dual_screen.bin 是生成的 H7 固件，裸 bin 加载地址 0x08000000。
 - 可调试 ELF 位于 D:\Cubemx projects\C\build\Debug\C.elf。
@@ -41,7 +41,7 @@ H7 部分：
 
 复验（在 D:\Cubemx projects\C 中执行）：
   python tools\h7_usb.py build
-  gcc -std=c11 -Wall -Wextra -Werror -Itools/tests/hmi -ICore/Inc tools/tests/hmi/test_hmi.c -o output/hmi-small/test_hmi.exe
+  gcc -std=c11 -Wall -Wextra -Werror -Itools/tests/hmi -IApp -ICore/Inc tools/tests/hmi/test_hmi.c -o output/hmi-small/test_hmi.exe
   output\hmi-small\test_hmi.exe
   python tools\verify_small_hmi.py --port COM12
 最后一项用于屏幕仅连接电脑 USB 串口的情况，结束会恢复 H7 WAIT。

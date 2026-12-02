@@ -44,20 +44,20 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    Core/Src/motor.c
-    Core/Src/bluetooth.c
-    Core/Src/imu.c
-    Core/Src/hmi.c
-    Core/Src/tracking.c
-    Core/Src/line_follow.c
-    Core/Src/station_route.c
-    Core/Src/usb_debug.c
-    Core/Src/pico_link.c
+    App/motor.c
+    App/bluetooth.c
+    App/imu.c
+    App/hmi.c
+    App/tracking.c
+    App/line_follow.c
+    App/station_route.c
+    App/usb_debug.c
+    App/pico_link.c
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined include paths
+    App
 )
 
 # Add project symbols (macros)

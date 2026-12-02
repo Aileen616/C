@@ -1,7 +1,7 @@
 /* Native test: gcc -std=c11 -Wall -Wextra -Werror -Itools/tests/hmi
- * -ICore/Inc tools/tests/hmi/test_hmi.c -o output/hmi-small/test_hmi.exe */
+ * -IApp -ICore/Inc tools/tests/hmi/test_hmi.c -o output/hmi-small/test_hmi.exe */
 #include <assert.h>
-#include "../../../Core/Src/hmi.c"
+#include "../../../App/hmi.c"
 
 static bool sample_ready;
 bool Imu_GetGyro(ImuGyroSample *sample)
