@@ -27,6 +27,8 @@
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
+TIM_HandleTypeDef htim4;
+TIM_HandleTypeDef htim15;
 TIM_HandleTypeDef htim5;
 TIM_HandleTypeDef htim8;
 
@@ -138,7 +140,7 @@ void MX_TIM3_Init(void)
   htim3.Instance = TIM3;
   htim3.Init.Prescaler = 0;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim3.Init.Period = 3199;
+  htim3.Init.Period = 9999;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
@@ -275,6 +277,52 @@ void MX_TIM8_Init(void)
 
   /* USER CODE END TIM8_Init 2 */
 
+}
+
+/* APB1、APB2 定时器均为 200 MHz。分频到 1 MHz 后，舵机脉宽以微秒计。 */
+static void init_servo_timer(TIM_HandleTypeDef *timer, TIM_TypeDef *instance,
+                             uint32_t first_channel, uint32_t second_channel)
+{
+  timer->Instance = instance;
+  timer->Init.Prescaler = 199;
+  timer->Init.CounterMode = TIM_COUNTERMODE_UP;
+  timer->Init.Period = 19999;
+  timer->Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  timer->Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
+  if (HAL_TIM_PWM_Init(timer) != HAL_OK) Error_Handler();
+
+  TIM_OC_InitTypeDef pwm = {0};
+  pwm.OCMode = TIM_OCMODE_PWM1;
+  pwm.Pulse = 0; /* 上电时尚未确认机械臂姿态，四路均保持低电平。 */
+  pwm.OCPolarity = TIM_OCPOLARITY_HIGH;
+  if (HAL_TIM_PWM_ConfigChannel(timer, &pwm, first_channel) != HAL_OK ||
+      HAL_TIM_PWM_ConfigChannel(timer, &pwm, second_channel) != HAL_OK) Error_Handler();
+}
+
+void MX_TIM4_Init(void)
+{
+  __HAL_RCC_TIM4_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  init_servo_timer(&htim4, TIM4, TIM_CHANNEL_3, TIM_CHANNEL_4);
+  GPIO_InitTypeDef gpio = {0};
+  gpio.Pin = GPIO_PIN_8 | GPIO_PIN_9;
+  gpio.Mode = GPIO_MODE_AF_PP;
+  gpio.Pull = GPIO_PULLDOWN;
+  gpio.Alternate = GPIO_AF2_TIM4;
+  HAL_GPIO_Init(GPIOB, &gpio);
+}
+
+void MX_TIM15_Init(void)
+{
+  __HAL_RCC_TIM15_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  init_servo_timer(&htim15, TIM15, TIM_CHANNEL_1, TIM_CHANNEL_2);
+  GPIO_InitTypeDef gpio = {0};
+  gpio.Pin = GPIO_PIN_2 | GPIO_PIN_3;
+  gpio.Mode = GPIO_MODE_AF_PP;
+  gpio.Pull = GPIO_PULLDOWN;
+  gpio.Alternate = GPIO_AF4_TIM15;
+  HAL_GPIO_Init(GPIOA, &gpio);
 }
 
 void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef* tim_encoderHandle)

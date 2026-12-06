@@ -22,6 +22,7 @@
 #include "stm32h7xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "k230.h"
 #include "motor.h"
 #include "imu.h"
 /* USER CODE END Includes */
@@ -212,6 +213,14 @@ void EXTI4_IRQHandler(void)
   /* USER CODE BEGIN EXTI4_IRQn 1 */
 
   /* USER CODE END EXTI4_IRQn 1 */
+}
+
+void UART4_IRQHandler(void)
+{
+  /* USER CODE BEGIN UART4_IRQn 0 */
+  K230_ReceiveIRQ();
+  return;
+  /* USER CODE END UART4_IRQn 0 */
 }
 
 /* USER CODE BEGIN 1 */

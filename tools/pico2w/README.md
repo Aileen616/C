@@ -133,6 +133,14 @@ python tools/pico2w/deploy.py --port COM14
 
 完整结果与烧录日志保存在 `build/pico2w/verification-20261202-000135/`；数据文件为 `build/telemetry/20261202-000156-537581-pico.csv` 和同名 `.log`。
 
+## 第五站原位抓放单测
+
+`FifthPickDebug` 单独生成在 `build/FifthPickDebug/`。将车摆在第五停车点横线上，车头沿从第四站驶来的方向，夹爪张开。冷启动且没有上一次舵机参考角时，先将机械臂托在 HOME2 附近。
+
+用 `python tools/h7_pico.py flash --preset FifthPickDebug` 烧录后，等循迹模块读到横线，再按屏幕“开始”或用 `command --command first` 启动一次。单测静止校正 IMU 并确认停车，随后原地右转 90°，同时准备 HOME2。车转稳且机械臂到位后，才开始视觉对中、抓取和 85° 放框。屏幕停止键和 Pico 的 `stop` 命令都可中止。完整路线使用原来的 `PickDebug` 镜像。
+
+移动前开始采集可在原始 `.log` 中对照 `H7V1` 的像素误差和 `H7T1` 的编码器、PWM。单测遇到底盘输出故障还会循环回传 `H7W1`，直到下一次开始或复位。每帧依次为采样毫秒、首先触发保护的轮位（或 OUTPUT），以及左后、右前、左前、右后四组数据。每组依次为目标轮速（mm/s）、实际电气 PWM（千分比）、原始编码器计数。按采样时间去重可查看故障前约一秒。
+
 ## 依据
 
 - [Raspberry Pi Pico 2 W 官方数据手册](https://datasheets.raspberrypi.com/picow/pico-2-w-datasheet.pdf)：GPIO、UART、电源和 Wi-Fi。

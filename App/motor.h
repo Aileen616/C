@@ -40,6 +40,8 @@ void Motor_GetAppliedDuty(int16_t duty[MOTOR_WHEEL_COUNT]);
 void Motor_Stop(void);
 /* 原始 AB 四倍频计数，0~65535 循环，可在 VS Code 中观察或用蓝牙 enc 查询。 */
 uint16_t Motor_ReadEncoder(MotorWheel wheel);
+/* 短程编码器差值换算为轮缘毫米，车轮向前为正；允许 16 位计数器回绕。 */
+float Motor_EncoderWheelMm(MotorWheel wheel, uint16_t start, uint16_t end);
 /* 从 1 ms SysTick 中断调用，驱动斜坡、换向空窗及失联停车。 */
 void Motor_Tick1ms(void);
 

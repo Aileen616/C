@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 
 APP = Path(__file__).resolve().parent
-OUTPUT = APP / "releases" / "H7-Remote-1.0.0.apk"
+OUTPUT = APP / "releases" / "H7-Remote-1.1.1.apk"
 
 
 def run(*args):

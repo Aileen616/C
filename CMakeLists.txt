@@ -27,6 +27,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 # Core project settings
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
+option(H7_PICK_DEBUG "从第一站停车点开始的单次抓取测试" OFF)
+option(H7_FIFTH_PICK_DEBUG "从第五停车点启动右转和抓放单测" OFF)
+option(H7_PICK_REPEAT "PickDebug 从手摆第一停车点左移找右三灯，视觉失败后回到示教起点" ON)
 
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
@@ -53,6 +56,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/station_route.c
     App/usb_debug.c
     App/pico_link.c
+    App/arm_servo.c
+    App/auto_pick.c
+    App/k230.c
 )
 
 # Add include paths
@@ -61,6 +67,15 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Add project symbols (macros)
+if(H7_PICK_DEBUG)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE App/pick_debug.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE H7_PICK_DEBUG)
+    if(H7_FIFTH_PICK_DEBUG)
+        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE H7_FIFTH_PICK_DEBUG)
+    elseif(H7_PICK_REPEAT)
+        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE H7_PICK_REPEAT)
+    endif()
+endif()
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
 )

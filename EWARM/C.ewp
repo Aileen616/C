@@ -1112,6 +1112,15 @@
         <file>
           <name>$PROJ_DIR$/../App/pico_link.c</name>
         </file>
+        <file>
+          <name>$PROJ_DIR$/../App/arm_servo.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/auto_pick.c</name>
+        </file>
+        <file>
+          <name>$PROJ_DIR$/../App/k230.c</name>
+        </file>
       </group>
       <group>
         <name>Core</name>

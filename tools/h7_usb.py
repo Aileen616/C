@@ -42,7 +42,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["build", "status", "flash", "capture", "first-run", "third-run", "full-run"])
     parser.add_argument("--board", default=os.environ.get("H7_ORANGEPI", "orangepi@10.225.21.53"))
-    parser.add_argument("--preset", choices=["Debug", "Release"], default="Debug")
+    parser.add_argument("--preset", choices=["Debug", "Release", "PickDebug", "FifthPickDebug"], default="Debug")
     parser.add_argument("--seconds", type=int, default=30)
     opts = parser.parse_args()
     if opts.seconds <= 0:

@@ -1,21 +1,75 @@
 #include "line_follow.h"
 #include "motor.h"
+#include <math.h>
 #include <string.h>
 
-/* 260 系列套件初值：75 mm 麦轮、30:1 减速、11 线 AB 编码器四倍频。 */
-static const float mm_per_tick = 3.141593f * 75.0f / (30.0f * 11.0f * 4.0f);
-/* 正常循迹提速 20%，纵向和横向同步缩放以保持过弯方向。进站慢行仍使用原速度。 */
-static const float tracking_speed_scale = 1.20f;
-enum { STALL_MS = 750, DUTY_LIMIT = 240 };
+/* 载重循迹：从原倍率 1.20 提到 1.45，前进、横向纠偏一起缩放。 */
+static const float tracking_speed_scale = 1.45f;
+enum { STALL_MS = 750, PRECISION_DUTY_LIMIT = 240, TRACK_DUTY_LIMIT = 290 };
 static struct {
     uint16_t count[MOTOR_WHEEL_COUNT];
     uint32_t still_ms[MOTOR_WHEEL_COUNT];
     float speed[MOTOR_WHEEL_COUNT], integral[MOTOR_WHEEL_COUNT];
     int direction[MOTOR_WHEEL_COUNT];
-    float distance, forward_mm, yaw, yaw_rate, side_trim;
+    float distance, forward_mm, planar_mm, yaw, yaw_rate, reference_yaw, side_trim;
+    RoutePosition position;
     uint32_t gyro_ms;
     bool have_gyro;
 } motion;
+
+#ifdef H7_FIFTH_PICK_DEBUG
+#include <stdio.h>
+/* 每 100 ms 采一帧。停车前冻结，事后通过 Pico 也能读到故障前的四轮响应。 */
+typedef struct {
+    uint32_t ms;
+    int16_t speed_target[4], pwm[4];
+    uint16_t encoder[4];
+} WheelSample;
+static struct {
+    WheelSample samples[12];
+    unsigned next, count, replay;
+    bool frozen;
+    int fault_wheel;
+    uint32_t last_ms;
+} wheel_log;
+
+static void record_wheels(const float target[4], bool fault, int wheel)
+{
+    if (wheel_log.frozen || (!fault && wheel_log.count && motion.gyro_ms - wheel_log.last_ms < 100U)) return;
+    WheelSample *s = &wheel_log.samples[wheel_log.next];
+    s->ms = wheel_log.last_ms = motion.gyro_ms;
+    Motor_GetAppliedDuty(s->pwm);
+    for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
+        s->speed_target[i] = (int16_t)lroundf(target[i]);
+        s->encoder[i] = motion.count[i];
+    }
+    wheel_log.next = (wheel_log.next + 1) % 12;
+    if (wheel_log.count < 12) ++wheel_log.count;
+    if (fault) {
+        wheel_log.frozen = true;
+        wheel_log.fault_wheel = wheel;
+        wheel_log.replay = (wheel_log.next + 12 - wheel_log.count) % 12;
+    }
+}
+
+int LineFollow_FormatWheelFault(char *out, unsigned size)
+{
+    if (!wheel_log.frozen) return 0;
+    const WheelSample *s = &wheel_log.samples[wheel_log.replay];
+    wheel_log.replay = (wheel_log.replay + 1) % 12;
+    if (wheel_log.replay == wheel_log.next)
+        wheel_log.replay = (wheel_log.next + 12 - wheel_log.count) % 12;
+    static const char *const names[] = {"RL","FR","FL","RR"};
+    int n = snprintf(out, size, "H7W1,%lu,%s", (unsigned long)s->ms,
+                     wheel_log.fault_wheel < 0 ? "OUTPUT" : names[wheel_log.fault_wheel]);
+    for (unsigned i = 0; i < MOTOR_WHEEL_COUNT && n > 0 && (unsigned)n < size; ++i)
+        n += snprintf(out+n, size-(unsigned)n, ",%d,%d,%u", s->speed_target[i], s->pwm[i], (unsigned)s->encoder[i]);
+    if (n < 0 || (unsigned)n + 2 > size) return 0;
+    out[n++] = '\n';
+    out[n] = '\0';
+    return n;
+}
+#endif
 
 static float limit(float value, float low, float high)
 {
@@ -46,40 +100,62 @@ LineReading LineFollow_Decode(uint8_t mask)
 
 void LineFollow_Reset(void)
 {
+#ifdef H7_FIFTH_PICK_DEBUG
+    memset(&wheel_log, 0, sizeof(wheel_log));
+#endif
     memset(&motion, 0, sizeof(motion));
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i)
         motion.count[i] = Motor_ReadEncoder((MotorWheel)i);
 }
 
-void LineFollow_Update(const ImuGyroSample *gyro, float bias, uint32_t elapsed)
+void LineFollow_Update(const ImuGyroSample *gyro, float *bias, uint32_t elapsed)
 {
-    /* 与固化版本一致，选 Z 轴、符号 +1；用采样时间戳积分。 */
-    float rate = gyro->dps[2] - bias;
-    if (motion.have_gyro) {
-        uint32_t dt = gyro->timestamp_ms - motion.gyro_ms;
-        motion.yaw += (motion.yaw_rate + rate) * 0.0005f * (float)dt;
+    float forward = 0, left = 0;
+    for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
+        uint16_t count = Motor_ReadEncoder((MotorWheel)i);
+        bool still = count == motion.count[i];
+        float mm = Motor_EncoderWheelMm((MotorWheel)i, motion.count[i], count);
+        motion.count[i] = count;
+        motion.distance += (mm < 0 ? -mm : mm) * 0.25f;
+        motion.forward_mm += mm * 0.25f; /* 四轮有符号平均值抵消横移和转动。 */
+        forward += mm * 0.25f;
+        left += (i == MOTOR_REAR_LEFT || i == MOTOR_FRONT_RIGHT ? mm : -mm) * 0.25f;
+        motion.speed[i] += 0.35f * (mm * 1000.0f / (float)elapsed - motion.speed[i]);
+        motion.still_ms[i] = still ? motion.still_ms[i] + elapsed : 0;
     }
+    float previous_yaw = motion.yaw;
+    float rate = gyro->dps[2] - *bias;
+    uint32_t dt = motion.have_gyro ? gyro->timestamp_ms - motion.gyro_ms : 0;
+    /* 长时间等下一轮时，只有四轮已停、无驱动且陀螺仪接近静止才更新零偏。
+     * 保留已经测得的朝向，推动车轮或快速转动车身时继续正常积分。 */
+    if (!Motor_IsActive() && LineFollow_WheelsStill(500) && fabsf(rate) < 0.6f) {
+        *bias += rate * ((float)dt / (4000.0f + dt));
+        rate = 0;
+    }
+    motion.yaw += (motion.yaw_rate + rate) * 0.0005f * (float)dt;
     motion.have_gyro = true;
     motion.gyro_ms = gyro->timestamp_ms;
     motion.yaw_rate = rate;
-    for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
-        uint16_t count = Motor_ReadEncoder((MotorWheel)i);
-        uint16_t wrapped = (uint16_t)(count - motion.count[i]);
-        int ticks = wrapped <= 32767U ? (int)wrapped : (int)wrapped - 65536;
-        motion.count[i] = count;
-        /* 实车前进记录：左轮原始计数递减，右轮递增。横移时允许对角轮反转。 */
-        if (i == MOTOR_FRONT_LEFT || i == MOTOR_REAR_LEFT) ticks = -ticks;
-        float mm = (float)ticks * mm_per_tick;
-        motion.distance += (mm < 0 ? -mm : mm) * 0.25f;
-        motion.forward_mm += mm * 0.25f; /* 四轮有符号平均值抵消横移和转动。 */
-        motion.speed[i] += 0.35f * (mm * 1000.0f / (float)elapsed - motion.speed[i]);
-        motion.still_ms[i] = ticks == 0 ? motion.still_ms[i] + elapsed : 0;
-    }
+    float heading = ((previous_yaw + motion.yaw) * 0.5f - motion.reference_yaw) * 0.017453293f;
+    motion.planar_mm += sqrtf(forward*forward + left*left);
+    motion.position.forward += forward*cosf(heading) - left*sinf(heading);
+    motion.position.left += forward*sinf(heading) + left*cosf(heading);
 }
 
 float LineFollow_DistanceMm(void) { return motion.distance; }
 float LineFollow_ForwardMm(void) { return motion.forward_mm; }
 float LineFollow_YawDeg(void) { return motion.yaw; }
+float LineFollow_HeadingErrorDeg(void) { return motion.yaw - motion.reference_yaw; }
+
+void LineFollow_BeginRelativeTurn(float degrees)
+{
+    /* 在停车点建立转后坐标系。累计航向、IMU 零偏、总里程及编码器采样连续。 */
+    motion.reference_yaw = motion.yaw + degrees;
+    motion.position = (RoutePosition){0};
+    LineFollow_PrepareRestart();
+}
+RoutePosition LineFollow_Position(void) { return motion.position; }
+float LineFollow_PlanarMm(void) { return motion.planar_mm; }
 
 bool LineFollow_WheelsStill(uint32_t duration_ms)
 {
@@ -97,7 +173,7 @@ void LineFollow_PrepareRestart(void)
     motion.side_trim = 0;
 }
 
-static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed)
+static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed, int duty_limit)
 {
     int direction = target < 0 ? -1 : 1;
     float magnitude = direction * target;
@@ -112,27 +188,20 @@ static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed)
     float error = magnitude - direction * motion.speed[i];
     motion.integral[i] = limit(motion.integral[i] + 0.003f * elapsed * error, -55, 75);
     float demand = 35.0f + 0.9f * magnitude + 0.65f * error + motion.integral[i];
-    return direction * (int16_t)limit(demand, 0, DUTY_LIMIT);
+    return direction * (int16_t)limit(demand, 0, duty_limit);
 }
 
-bool LineFollow_Drive(float forward, float offset, bool track_narrow_line, uint32_t elapsed)
+static bool drive_body(float forward, float side, uint32_t elapsed, int duty_limit)
 {
-    float side = 0;
-    if (track_narrow_line) {
-        float dt = elapsed * 0.001f;
-        /* 持续偏线时补足横移速度；偏差变大时减小纵向步速，给横移留出时间。 */
-        motion.side_trim = limit(motion.side_trim + dt * (22.0f * offset - 1.2f * motion.side_trim), -32, 32);
-        side = limit(30.0f * offset + motion.side_trim, -95, 95);
-        float deviation = offset < 0 ? -offset : offset;
-        forward = forward * tracking_speed_scale / (1.0f + 0.27f * deviation);
-        side *= tracking_speed_scale;
-    } else {
-        motion.side_trim = 0;
-    }
-    /* 唯一旋转指令来自相对初始航向的负反馈，入弯和进站都保持零度参考。 */
-    float turn = limit(-4.0f * motion.yaw - 1.6f * motion.yaw_rate, -60, 60);
+    /* 航向误差和实测角速度共同决定回正轮速差。 */
+    float error = LineFollow_HeadingErrorDeg();
+    float turn = limit(-4.0f * error - 1.6f * motion.yaw_rate, -60, 60);
+    /* 原地收尾时小角差的轮速可能落在电机起转死区。已经在转则继续由角速度阻尼刹稳。 */
+    if (forward == 0 && side == 0 && fabsf(error) > 1.0f &&
+        fabsf(motion.yaw_rate) < 1.0f && fabsf(turn) < 16.0f)
+        turn = copysignf(16.0f, -error);
     /* 轮速接近上限时，先等比缩小纵向和横向速度，保留回正所需的轮速差。 */
-    float translation = forward + (side < 0 ? -side : side);
+    float translation = fabsf(forward) + fabsf(side);
     float available = 150.0f - (turn < 0 ? -turn : turn);
     if (translation > available) {
         float scale = available / translation;
@@ -148,8 +217,41 @@ bool LineFollow_Drive(float forward, float offset, bool track_narrow_line, uint3
     int16_t duty[MOTOR_WHEEL_COUNT];
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
         if (target[i] > -25.0f && target[i] < 25.0f) motion.still_ms[i] = 0;
-        if (motion.still_ms[i] >= STALL_MS) return false;
-        duty[i] = wheel_duty(i, target[i], elapsed);
+        if (motion.still_ms[i] >= STALL_MS) {
+#ifdef H7_FIFTH_PICK_DEBUG
+            record_wheels(target, true, (int)i);
+#endif
+            return false;
+        }
+        duty[i] = wheel_duty(i, target[i], elapsed, duty_limit);
     }
-    return Motor_SetWheelDuty(duty);
+    bool ok = Motor_SetWheelDuty(duty);
+#ifdef H7_FIFTH_PICK_DEBUG
+    record_wheels(target, !ok, -1);
+#endif
+    return ok;
+}
+
+bool LineFollow_DriveMap(float forward, float left, uint32_t elapsed)
+{
+    float heading = LineFollow_HeadingErrorDeg() * 0.017453293f;
+    return drive_body(forward*cosf(heading) + left*sinf(heading),
+                      left*cosf(heading) - forward*sinf(heading), elapsed, PRECISION_DUTY_LIMIT);
+}
+
+bool LineFollow_Drive(float forward, float offset, bool track_narrow_line, uint32_t elapsed)
+{
+    float side = 0;
+    if (track_narrow_line) {
+        float dt = elapsed * 0.001f;
+        /* 持续偏线时补足横移速度；偏差变大时减小纵向步速，给横移留出时间。 */
+        motion.side_trim = limit(motion.side_trim + dt * (22.0f * offset - 1.2f * motion.side_trim), -32, 32);
+        side = limit(30.0f * offset + motion.side_trim, -95, 95);
+        forward = forward * tracking_speed_scale / (1.0f + 0.27f * fabsf(offset));
+        side *= tracking_speed_scale;
+    } else {
+        motion.side_trim = 0;
+    }
+    return drive_body(forward, side, elapsed,
+                      track_narrow_line ? TRACK_DUTY_LIMIT : PRECISION_DUTY_LIMIT);
 }

@@ -31,7 +31,7 @@ def main():
     p.add_argument("--port", type=int, default=6333)
     p.add_argument("--config", type=Path, default=ROOT / "build/pico2w/client.json")
     p.add_argument("--entry", choices=("software", "button", "manual", "pins"), default="software")
-    p.add_argument("--preset", choices=("Debug", "Release"), default="Debug")
+    p.add_argument("--preset", choices=("Debug", "Release", "PickDebug", "FifthPickDebug"), default="Debug")
     p.add_argument("--bin", type=Path, help="Use an existing binary instead of building")
     p.add_argument("--no-reset", action="store_true", help="Verify flash and wait for a manual H7 reset")
     p.add_argument("--seconds", type=int, default=30)

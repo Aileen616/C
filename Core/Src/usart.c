@@ -24,6 +24,7 @@
 
 /* USER CODE END 0 */
 
+UART_HandleTypeDef huart4;
 UART_HandleTypeDef huart7;
 UART_HandleTypeDef huart8;
 UART_HandleTypeDef huart2;
@@ -157,6 +158,30 @@ void MX_USART2_UART_Init(void)
 
   /* USER CODE END USART2_Init 2 */
 
+}
+
+/* CN5 的收发名按 K230 模块方向标注。H7 使用 PD0 收、PD1 发。 */
+void MX_UART4_Init(void)
+{
+  __HAL_RCC_UART4_CLK_ENABLE();
+  __HAL_RCC_GPIOD_CLK_ENABLE();
+  GPIO_InitTypeDef gpio = {0};
+  gpio.Pin = GPIO_PIN_0 | GPIO_PIN_1;
+  gpio.Mode = GPIO_MODE_AF_PP;
+  gpio.Pull = GPIO_PULLUP;
+  gpio.Alternate = GPIO_AF8_UART4;
+  HAL_GPIO_Init(GPIOD, &gpio);
+
+  huart4.Instance = UART4;
+  huart4.Init.BaudRate = 115200;
+  huart4.Init.WordLength = UART_WORDLENGTH_8B;
+  huart4.Init.StopBits = UART_STOPBITS_1;
+  huart4.Init.Parity = UART_PARITY_NONE;
+  huart4.Init.Mode = UART_MODE_TX_RX;
+  huart4.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart4.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart4.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  if (HAL_UART_Init(&huart4) != HAL_OK) Error_Handler();
 }
 
 void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)

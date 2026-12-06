@@ -49,6 +49,44 @@
     <p class="hint">按住运行，松手停车。换向或换档前先松手。</p>
   </section>
 
+  <details class="panel arm" open>
+    <summary><span>机械臂</span><small id="arm-state">等待连接</small></summary>
+    <div class="arm-toolbar">
+      <button id="arm-home" disabled>启用并回位</button>
+      <label>步长 <select id="arm-step" aria-label="关节调节步长">
+        <option value="1">1°</option><option value="5" selected>5°</option><option value="10">10°</option>
+      </select></label>
+    </div>
+    <div id="arm-axes">
+      <div class="arm-axis" data-axis="0">
+        <span>A · 云台</span><output>—</output>
+        <button data-sign="-1" aria-label="云台减小角度" disabled>−</button>
+        <button data-sign="1" aria-label="云台增大角度" disabled>＋</button>
+      </div>
+      <div class="arm-axis" data-axis="1">
+        <span>B · 肩关节</span><output>—</output>
+        <button data-sign="-1" aria-label="肩关节减小角度" disabled>−</button>
+        <button data-sign="1" aria-label="肩关节增大角度" disabled>＋</button>
+      </div>
+      <div class="arm-axis" data-axis="2">
+        <span>C · 肘关节</span><output>—</output>
+        <button data-sign="-1" aria-label="肘关节减小角度" disabled>−</button>
+        <button data-sign="1" aria-label="肘关节增大角度" disabled>＋</button>
+      </div>
+      <div class="arm-axis" data-axis="3">
+        <span>D · 夹爪</span><output>—</output>
+        <button data-sign="-1" aria-label="夹爪减小角度" disabled>−</button>
+        <button data-sign="1" aria-label="夹爪增大角度" disabled>＋</button>
+      </div>
+    </div>
+    <div class="arm-actions">
+      <button id="grip-open" disabled>张开 0°</button>
+      <button id="grip-close" class="apply" disabled>夹紧 60°</button>
+      <button id="arm-hold" disabled>停住</button>
+    </div>
+    <p class="hint">读数为目标角。回位时可点「停住」，中断后再点回位重新开始。</p>
+  </details>
+
   <details id="calibration" class="panel calibration" open>
     <summary><span>车轮校准</span><small id="config-state">待应用</small></summary>
     <div class="wheel-grid" id="wheels">

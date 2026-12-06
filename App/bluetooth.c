@@ -1,5 +1,6 @@
 #include "bluetooth.h"
 #include "motor.h"
+#include "arm_servo.h"
 #include "station_route.h"
 #include "usart.h"
 #include <inttypes.h>
@@ -11,6 +12,8 @@ static struct {
     uint32_t epoch, sequence, last_byte_ms;
     uint8_t mask, invert, direction, level;
     bool active, fault, dropping;
+    bool manual_arm;
+    uint32_t arm_seen_ms;
     char line[80];
     size_t length;
     char tx[256];
@@ -19,6 +22,8 @@ static struct {
 
 static void stop_session(void)
 {
+    if (bt.manual_arm) ArmServo_Hold();
+    bt.manual_arm = false;
     StationRoute_Cancel();
     Motor_Stop();
     bt.active = false;
@@ -89,7 +94,7 @@ static bool read_fields(const char *p, uint32_t *fields, size_t count)
 static void handle_key(const char *args)
 {
     /* 自动任务独占轮速；蓝牙 stop 和单字节急停始终有效。 */
-    if (StationRoute_Active()) return;
+    if (StationRoute_Active() || (bt.manual_arm && !ArmServo_AtTarget())) return;
     uint32_t f[4];
     if (!read_fields(args, f, 4) || f[2] < 1 || f[2] > 10 || f[3] < 1 || f[3] > 3) {
         stop_session();
@@ -123,9 +128,44 @@ static void handle_key(const char *args)
     bt.level = (uint8_t)f[3];
 }
 
+/* 手机按次提交单轴目标，其余三轴沿用 H7 当前目标。
+ * 角度回读是舵机指令值，OK 表示命令已接受，并不表示已夹到物块。 */
+static void handle_arm(const char *line)
+{
+    uint8_t angles[ARM_AXIS_COUNT];
+    uint32_t fields[3];
+    bool enabled = ArmServo_GetTarget(angles);
+    bool accepted = false;
+    if (strcmp(line, "arm?") == 0) {
+        accepted = true;
+    } else if (!StationRoute_Active() && !Motor_IsActive() && !bt.active) {
+        if (strncmp(line, "arm home ", 9) == 0 && read_fields(line + 8, fields, 1)
+                && fields[0] == bt.epoch) {
+            ArmServo_Home();
+            accepted = ArmServo_GetTarget(angles);
+        } else if (strncmp(line, "arm set ", 8) == 0 && read_fields(line + 7, fields, 3)
+                && fields[0] == bt.epoch && fields[1] < ARM_AXIS_COUNT && fields[2] <= 180 && enabled) {
+            angles[fields[1]] = (uint8_t)fields[2];
+            accepted = ArmServo_SetPose(angles[0], angles[1], angles[2], angles[3], 0);
+        }
+        if (accepted) bt.manual_arm = true;
+    }
+    if (accepted) bt.arm_seen_ms = HAL_GetTick();
+    enabled = ArmServo_GetTarget(angles);
+    char response[64];
+    snprintf(response, sizeof(response), "ARM %u %u %u %u %u %u %u\r\n",
+            (unsigned)accepted, (unsigned)enabled, (unsigned)(enabled && !ArmServo_AtTarget()),
+            (unsigned)angles[0], (unsigned)angles[1], (unsigned)angles[2], (unsigned)angles[3]);
+    reply(response);
+}
+
 static void handle_line(const char *line)
 {
-    if (strcmp(line, "ping") == 0) {
+    if (strcmp(line, "ping arm") == 0) {
+        reply("ARM CAP=1\r\n");
+    } else if (strcmp(line, "arm?") == 0 || strncmp(line, "arm ", 4) == 0) {
+        handle_arm(line);
+    } else if (strcmp(line, "ping") == 0) {
         reply("PONG JDY31 MOTOR=3\r\n");
     } else if (strcmp(line, "status") == 0 || strcmp(line, "keys") == 0) {
         send_status();
@@ -201,6 +241,11 @@ bool Bluetooth_Init(void)
 void Bluetooth_Process(void)
 {
     uint32_t now = HAL_GetTick();
+    /* 手机每 350 ms 回读一次。突然掉线或自动路线接管时停在当前指令角，并维持夹持。 */
+    if (bt.manual_arm && (now - bt.arm_seen_ms >= 1500U || StationRoute_Active())) {
+        if (!StationRoute_Active()) ArmServo_Hold(); /* 路线启动时机械臂由起步回位流程接管。 */
+        bt.manual_arm = false;
+    }
     if (bt.active && !Motor_IsActive()) {
         bt.fault = true;
         stop_session();

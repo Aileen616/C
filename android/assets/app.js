@@ -25,6 +25,47 @@ let dirty = true;
 let applying = false;
 let reading = false;
 
+const armRows = [...document.querySelectorAll(".arm-axis")];
+let armSupported = false, armEnabled = false, armMoving = false, armPending = false;
+let armAngles = null;
+
+function renderArm(idle) {
+  const online = link === "connected";
+  const canSend = idle && armSupported && armAngles && !armPending && !applying && !reading;
+  const canAdjust = canSend && armEnabled;
+  find("arm-state").textContent = !online ? "等待连接" : !armSupported ? "当前固件未支持" :
+    !armAngles ? "读取状态" : armPending ? "等待确认" : !armEnabled ? "等待启用" :
+    armMoving ? "向目标角移动" : "指令已到位";
+  find("arm-home").textContent = armEnabled ? "回到 HOME" : "启用并回位";
+  find("arm-home").disabled = !canSend;
+  find("arm-hold").disabled = !online || !armSupported || (!armPending && !armEnabled);
+  find("grip-open").disabled = find("grip-close").disabled = !canAdjust;
+  armRows.forEach((row, axis) => {
+    const angle = armAngles && armEnabled ? armAngles[axis] : null;
+    row.querySelector("output").textContent = angle === null ? "—" : angle + "°";
+    row.querySelector('[data-sign="-1"]').disabled = !canAdjust || angle <= 0;
+    row.querySelector('[data-sign="1"]').disabled = !canAdjust || angle >= 180;
+  });
+}
+
+function sendArm(axis, angle) {
+  if (!bridge?.arm(axis, angle)) return;
+  armPending = true;
+  notice.textContent = "";
+  render();
+}
+
+armRows.forEach((row, axis) => {
+  for (const button of row.querySelectorAll("button")) button.onclick = () => {
+    const delta = Number(button.dataset.sign) * Number(find("arm-step").value);
+    sendArm(axis, Math.min(180, Math.max(0, armAngles[axis] + delta)));
+  };
+});
+find("arm-home").onclick = () => sendArm(-1, 0);
+find("grip-open").onclick = () => sendArm(3, 0);
+find("grip-close").onclick = () => sendArm(3, 60);
+find("arm-hold").onclick = () => release(true);
+
 function getConfig() {
   let mask = 0, invert = 0;
   for (const wheel of wheels) {
@@ -38,7 +79,8 @@ function getConfig() {
 function render() {
   const online = link === "connected";
   const idle = online && (phase === "ready" || phase === "calibrate") && !hold;
-  const busy = Boolean(hold) || applying || phase === "pressed" || phase === "moving" || phase === "stopping";
+  renderArm(idle);
+  const busy = armPending || armMoving || Boolean(hold) || applying || phase === "pressed" || phase === "moving" || phase === "stopping";
   linkState.dataset.link = link;
   linkState.lastChild.textContent = { offline: "未连接", connecting: "连接中", connected: "已连接" }[link];
   connect.textContent = link === "offline" ? "连接" : "断开";
@@ -49,7 +91,7 @@ function render() {
   find("config-state").textContent = applying ? "等待回读" : dirty ? "待应用" : "已应用";
   for (const button of directions) {
     // 继续接收当前按钮的 pointerup，其它方向在本次按压结束前锁定。
-    button.disabled = hold ? button !== hold.button : !(idle && phase === "ready" && !dirty && !applying && !reading);
+    button.disabled = hold ? button !== hold.button : !(idle && !armPending && !armMoving && phase === "ready" && !dirty && !applying && !reading);
   }
   for (const button of levels) {
     button.disabled = busy;
@@ -57,7 +99,7 @@ function render() {
   }
   stop.disabled = !online;
   read.disabled = !idle || applying || reading;
-  apply.disabled = !idle || applying || reading || getConfig().mask === 0;
+  apply.disabled = armPending || armMoving || !idle || applying || reading || getConfig().mask === 0;
   for (const wheel of wheels) for (const check of wheel.querySelectorAll("input")) check.disabled = busy;
 }
 
@@ -169,11 +211,22 @@ window.remoteEvent = (kind, value) => {
       notice.textContent = "";
       counts.forEach(count => { count.textContent = "—"; });
       break;
+    case "armAck":
+    case "armState": {
+      const [enabled, moving, ...angles] = value.split(",").map(Number);
+      armEnabled = Boolean(enabled);
+      armMoving = Boolean(moving);
+      armAngles = angles;
+      if (kind === "armAck") armPending = false;
+      break;
+    }
     case "identified":
+      armSupported = value === "arm";
       link = "connected";
       break;
     case "phase":
       phase = value;
+      if (phase === "stopping") armPending = false;
       if (phase === "stopping" || phase === "calibrate") release(false);
       if (phase === "calibrate") dirty = true;
       if (phase === "ready" && applying) {
@@ -199,6 +252,8 @@ window.remoteEvent = (kind, value) => {
     case "disconnected":
       release(false);
       link = "offline";
+      armSupported = armEnabled = armMoving = armPending = false;
+      armAngles = null;
       phase = "offline";
       dirty = true;
       applying = reading = false;

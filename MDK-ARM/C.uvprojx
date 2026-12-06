@@ -439,6 +439,21 @@
               <FileType>1</FileType>
               <FilePath>../App/pico_link.c</FilePath>
             </File>
+            <File>
+              <FileName>arm_servo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/arm_servo.c</FilePath>
+            </File>
+            <File>
+              <FileName>auto_pick.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/auto_pick.c</FilePath>
+            </File>
+            <File>
+              <FileName>k230.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../App/k230.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

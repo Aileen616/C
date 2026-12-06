@@ -2,6 +2,9 @@
 #include "imu.h"
 #include "station_route.h"
 #include "usart.h"
+#ifdef H7_PICK_DEBUG
+#include "pick_debug.h"
+#endif
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +15,7 @@ enum { HMI_PROJECT_ID = 732048, HMI_SMALL_PROJECT_ID = 732024,
 typedef enum { REPLY_NONE, REPLY_PROJECT, REPLY_SEQUENCE } HmiReply;
 
 typedef struct { unsigned x, y, width, height; } HmiRect;
+#ifndef H7_PICK_DEBUG
 typedef struct { HmiRect axis[3], sequence, status; } HmiLayout;
 
 /* sys0 identifies the screen project, including its pixel layout and font 0. */
@@ -23,6 +27,7 @@ static const HmiLayout small_layout = {
     {{60, 56, 136, 38}, {60, 102, 136, 38}, {60, 148, 136, 38}},
     {78, 196, 150, 28}, {78, 230, 150, 28}
 };
+#endif
 
 /* VS Code 可观察 hmi_diag：屏幕项目、更新回执、串口错误及按键计数。 */
 static volatile struct {
@@ -68,8 +73,24 @@ static bool append_text(const HmiRect *rect,
     return n > 0 && (size_t)n < sizeof(command) && append_command(command);
 }
 
-static bool queue_imu_update(void)
+static bool queue_screen_update(void)
 {
+#ifdef H7_PICK_DEBUG
+    /* 整行覆写旧页面的标题和单位；下方三个实体触摸区域保留。 */
+    bool small = hmi_diag.project_id == HMI_SMALL_PROJECT_ID;
+    unsigned width = small ? 240 : 480;
+    unsigned height = small ? 52 : 42;
+    PickDebugScreen screen;
+    PickDebug_ReadScreen(&screen);
+    const char *lines[] = {screen.clock, screen.camera, screen.offset, screen.centered, screen.stage};
+    const unsigned colors[] = {44538, 65535, 26079, 44538, 24311};
+    for (unsigned i = 0; i < 5; ++i) {
+        HmiRect rect = {0, i * height, width, height};
+        if (!append_text(&rect, colors[i], i % 2 ? 4390 : 2212, lines[i])) return false;
+    }
+    uint32_t sequence = HAL_GetTick() & UINT32_C(0x7FFFFFFF);
+    char text[24];
+#else
     const HmiLayout *layout = hmi_diag.project_id == HMI_SMALL_PROJECT_ID ?
                               &small_layout : &large_layout;
     const unsigned axis_color[] = {24311, 26079, 62894};
@@ -101,6 +122,7 @@ static bool queue_imu_update(void)
         !append_text(&layout->status, 24311, 2212, StationRoute_Status())) {
         return false;
     }
+#endif
     /* 串口屏回读的序号出现在所有绘制指令执行之后，用来验证更新通路。 */
     snprintf(text, sizeof(text), "sys1=%" PRIu32, sequence);
     hmi.expected_sequence = sequence;
@@ -198,7 +220,7 @@ void Hmi_Process(void)
     uint32_t interval = hmi_diag.online ? HMI_UPDATE_MS : HMI_PROBE_MS;
     if (hmi.tx_index == hmi.tx_length && hmi.expected == REPLY_NONE && now - hmi.last_request_ms >= interval) {
         hmi.tx_length = hmi.tx_index = 0;
-        bool queued = hmi_diag.online ? queue_imu_update() : append_command("") && append_command("get sys0");
+        bool queued = hmi_diag.online ? queue_screen_update() : append_command("") && append_command("get sys0");
         if (queued) {
             hmi.expected = hmi_diag.online ? REPLY_SEQUENCE : REPLY_PROJECT;
         } else {

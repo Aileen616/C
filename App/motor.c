@@ -185,6 +185,15 @@ uint16_t Motor_ReadEncoder(MotorWheel wheel)
     return (uint16_t)__HAL_TIM_GET_COUNTER(wheels[wheel].encoder);
 }
 
+float Motor_EncoderWheelMm(MotorWheel wheel, uint16_t start, uint16_t end)
+{
+    uint16_t delta = (uint16_t)(end - start);
+    int ticks = delta <= 32767U ? (int)delta : (int)delta - 65536;
+    if (wheel == MOTOR_FRONT_LEFT || wheel == MOTOR_REAR_LEFT) ticks = -ticks;
+    /* 75 mm 麦轮，减速比 30:1，11 线编码器 AB 四倍频。 */
+    return ticks * (3.141593f * 75.0f / (30.0f * 11.0f * 4.0f));
+}
+
 void Motor_Tick1ms(void)
 {
     if (!initialized) {

@@ -21,7 +21,7 @@ final class ControlSession implements Runnable, Closeable {
         OutputStream output() throws IOException;
     }
     interface Listener { void event(String kind, String value); }
-    private enum Reply { NONE, PONG, STATUS, CONFIG, STOP, ENCODERS }
+    private enum Reply { NONE, PONG, STATUS, CONFIG, STOP, ENCODERS, ARM_ACTION, ARM_STATUS }
 
     private static final int RENEW_MS = 90;
     private static final int TOUCH_TIMEOUT_MS = 200;
@@ -31,6 +31,11 @@ final class ControlSession implements Runnable, Closeable {
             + " KEY=([0-9]+) LEVEL=([0-3]) CFG=([01]) MASK=([0-9]+) INV=([0-9]+)");
     private static final Pattern ENC = Pattern.compile(
             "ENC LF=([0-9]+) LB=([0-9]+) RF=([0-9]+) RB=([0-9]+)");
+
+    private static final Pattern ARM = Pattern.compile("ARM ([01]) ([01]) ([01]) (\\d+) (\\d+) (\\d+) (\\d+)");
+    private boolean armSupported, armMoving;
+    private String armCommand;
+    private long armPollAt;
 
     private final Link link;
     private final Listener listener;
@@ -52,8 +57,24 @@ final class ControlSession implements Runnable, Closeable {
 
     private static long now() { return System.nanoTime() / 1_000_000L; }
 
+    private boolean armBusy() {
+        return armCommand != null || expected == Reply.ARM_ACTION || armMoving;
+    }
+
+    // axis=-1 为显式回位，0～3 分别为云台、肩、肘、夹爪。
+    synchronized boolean arm(int axis, int angle) {
+        if (!identified || !armSupported || epoch == 0 || closed || disconnecting || stopping ||
+                stopRequested || configuring || direction != 0 || armCommand != null || expected == Reply.ARM_ACTION)
+            return false;
+        if (axis == -1) armCommand = "arm home " + epoch;
+        else if (axis >= 0 && axis < 4 && angle >= 0 && angle <= 180)
+            armCommand = "arm set " + epoch + " " + axis + " " + angle;
+        else return false;
+        return true;
+    }
+
     synchronized boolean configure(int mask, int invert) {
-        if (!identified || disconnecting || configuring || stopping || stopRequested || direction != 0 ||
+        if (!identified || armBusy() || disconnecting || configuring || stopping || stopRequested || direction != 0 ||
                 mask < 1 || mask > 15 || invert < 0 || invert > 15) return false;
         configuring = true;
         applied = false;
@@ -63,7 +84,7 @@ final class ControlSession implements Runnable, Closeable {
     }
 
     synchronized boolean begin(int direction, int level) {
-        if (!applied || closed || disconnecting || stopRequested || stopping || configuring ||
+        if (!applied || armBusy() || closed || disconnecting || stopRequested || stopping || configuring ||
                 this.direction != 0 || direction < 1 || direction > 10 || level < 1 || level > 3) {
             return false;
         }
@@ -80,6 +101,8 @@ final class ControlSession implements Runnable, Closeable {
     }
 
     synchronized void stop() {
+        armCommand = null;
+        armPollAt = 0;
         direction = 0;
         if (identified && !stopping) stopRequested = true;
     }
@@ -136,6 +159,13 @@ final class ControlSession implements Runnable, Closeable {
             encoderRequested = false;
             return request(Reply.ENCODERS, "enc", time);
         }
+        if (expected == Reply.NONE && armCommand != null) {
+            String command = armCommand;
+            armCommand = null;
+            return request(Reply.ARM_ACTION, command, time);
+        }
+        if (identified && armSupported && expected == Reply.NONE && epoch != 0 && direction == 0 &&
+                time >= armPollAt) return request(Reply.ARM_STATUS, "arm?", time);
         if (identified && expected == Reply.NONE && time >= statusAt) {
             return request(Reply.STATUS, "status", time);
         }
@@ -154,12 +184,34 @@ final class ControlSession implements Runnable, Closeable {
         if (text.isEmpty() || text.startsWith("+")) return; // JDY-31 连接提示。
         if (!identified) {
             if (text.startsWith("REJECTED MOTOR=")) return;
+            if (text.equals("ARM CAP=1")) {
+                armSupported = true;
+                return;
+            }
             if (expected != Reply.PONG || !text.equals("PONG JDY31 MOTOR=3")) {
                 throw new IOException("固件协议不匹配，请使用支持 MOTOR=3 的小车固件");
             }
             identified = true;
             expected = Reply.NONE;
-            listener.event("identified", "");
+            listener.event("identified", armSupported ? "arm" : "");
+            return;
+        }
+        if (expected == Reply.ARM_ACTION || expected == Reply.ARM_STATUS) {
+            Matcher arm = ARM.matcher(text);
+            if (!arm.matches()) throw new IOException("机械臂回读格式错误");
+            StringBuilder values = new StringBuilder(arm.group(2)).append(',').append(arm.group(3));
+            for (int i = 4; i <= 7; ++i) {
+                long angle = uint(arm.group(i));
+                if (angle > 180) throw new IOException("机械臂角度超出范围");
+                values.append(',').append(angle);
+            }
+            armMoving = arm.group(3).equals("1");
+            armPollAt = now() + 350;
+            boolean action = expected == Reply.ARM_ACTION;
+            expected = Reply.NONE;
+            listener.event(action ? "armAck" : "armState", values.toString());
+            if (action && arm.group(1).equals("0"))
+                listener.event("notice", "机械臂指令被拒绝，请确认底盘已停稳并已回位。");
             return;
         }
         if (expected == Reply.ENCODERS) {
@@ -289,7 +341,7 @@ final class ControlSession implements Runnable, Closeable {
             Thread reader = new Thread(() -> read(input), "h7-spp-rx");
             reader.setDaemon(true);
             reader.start();
-            write(output, request(Reply.PONG, "~ping", now()));
+            write(output, request(Reply.PONG, "~ping arm\nping", now()));
             while (!closed) {
                 if (readError != null) throw readError;
                 String command = next(now());

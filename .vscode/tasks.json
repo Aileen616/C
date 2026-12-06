@@ -5,6 +5,13 @@
     },
     "tasks": [
         {
+            "label": "编译第一站抓取测试 PickDebug",
+            "type": "process",
+            "command": "python",
+            "args": ["${workspaceFolder}/tools/h7_pico.py", "build", "--preset", "PickDebug"],
+            "problemMatcher": "$gcc"
+        },
+        {
             "label": "DAPLink: 配置 Debug",
             "type": "process",
             "command": "${env:LOCALAPPDATA}/stm32cube/bundles/cmake/4.4.3+st.1/bin/cmake.exe",

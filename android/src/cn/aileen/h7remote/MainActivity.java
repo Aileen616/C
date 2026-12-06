@@ -194,6 +194,10 @@ public final class MainActivity extends Activity {
             ControlSession current = session;
             if (current != null) current.stop();
         }
+        @JavascriptInterface public boolean arm(int axis, int angle) {
+            ControlSession current = session;
+            return current != null && current.arm(axis, angle);
+        }
         @JavascriptInterface public boolean encoders() {
             ControlSession current = session;
             return current != null && current.readEncoders();

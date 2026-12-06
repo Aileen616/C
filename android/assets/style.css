@@ -80,6 +80,15 @@ dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; 
 dl div { text-align: center; background: #111923; border-radius: 7px; padding: 6px 2px; }
 dt { font-size: 11px; color: var(--muted); }
 dd { margin: 3px 0 0; font: 700 15px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.arm summary small { font-weight: 500; font-size: 12px; color: var(--muted); }
+.arm-toolbar, .arm-axis, .arm-actions { display: grid; gap: 8px; align-items: center; margin-top: 8px; }
+.arm-toolbar { grid-template-columns: 1fr auto; }
+.arm-toolbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.arm-toolbar select { width: auto; margin: 0; }
+.arm-axis { grid-template-columns: 1fr 44px 46px 46px; }
+.arm-axis output { text-align: right; color: var(--mint); font-variant-numeric: tabular-nums; }
+.arm-actions { grid-template-columns: 1fr 1fr 1fr; }
+#arm-hold { color: var(--red); }
 @media (max-width: 345px) {
   :root { font-size: 13px; }
   main { padding-left: 8px; padding-right: 8px; }

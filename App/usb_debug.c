@@ -4,6 +4,8 @@
 #include "motor.h"
 #include "tracking.h"
 #include "station_route.h"
+#include "auto_pick.h"
+#include "arm_servo.h"
 #include "line_follow.h"
 #include "pico_link.h"
 #if defined(H7_DEBUG_USB)
@@ -21,6 +23,8 @@ extern USBD_HandleTypeDef hUsbDeviceFS;
 /* H743 系统 Bootloader 的向量表。RTC 备份寄存器 31 保留给本工程的升级请求。 */
 #define H743_ROM_VECTORS 0x1FF09800UL
 #define DFU_MAGIC 0x48374446UL
+/* BKP29/30 保存一次软件升级的姿态；签名覆盖四轴角度，低字节编码底座微调。 */
+#define ARM_REFERENCE_TAG 0x41524D00UL
 
 enum { CMD_DFU = 1, CMD_FIRST = 2, CMD_STOP = 4, CMD_THIRD = 8, CMD_FULL = 16 };
 static char command[24];
@@ -89,6 +93,25 @@ void UsbDebug_CheckBootRequest(void)
 #endif
 }
 
+void UsbDebug_RestoreArmReference(void)
+{
+    __HAL_RCC_RTC_CLK_ENABLE();
+    HAL_PWR_EnableBkUpAccess();
+    while (!(PWR->CR1 & PWR_CR1_DBP)) {}
+    uint32_t packed = RTC->BKP29R;
+    uint32_t signature = RTC->BKP30R ^ packed;
+    RTC->BKP30R = 0;
+    RTC->BKP29R = 0;
+    (void)RTC->BKP29R;
+    HAL_PWR_DisableBkUpAccess();
+    __HAL_RCC_RTC_CLK_DISABLE();
+    if ((RCC->RSR & (RCC_RSR_PORRSTF | RCC_RSR_BORRSTF)) ||
+        (signature & 0xFFFFFF00UL) != ARM_REFERENCE_TAG) return;
+    uint8_t pose[ARM_AXIS_COUNT];
+    memcpy(pose, &packed, sizeof(pose));
+    ArmServo_RestoreReference(pose, (int)(signature & 0xFFU) - 128);
+}
+
 void UsbDebug_Process(void)
 {
     PicoLink_Process();
@@ -109,6 +132,18 @@ void UsbDebug_Process(void)
         __HAL_RCC_RTC_CLK_ENABLE();
         HAL_PWR_EnableBkUpAccess();
         while (!(PWR->CR1 & PWR_CR1_DBP)) {}
+        RTC->BKP30R = 0;
+        RTC->BKP29R = 0;
+        uint8_t pose[ARM_AXIS_COUNT];
+        int8_t trim;
+        if (ArmServo_GetReference(pose, &trim)) {
+            uint32_t packed;
+            memcpy(&packed, pose, sizeof(packed));
+            RTC->BKP29R = packed;
+            RTC->BKP30R = packed ^ (ARM_REFERENCE_TAG | (uint8_t)(trim + 128));
+        }
+        /* 以下只信任本次交接后的复位标志。途中掉电后不可沿用旧姿态。 */
+        __HAL_RCC_CLEAR_RESET_FLAGS();
         RTC->BKP31R = DFU_MAGIC;
         (void)RTC->BKP31R;
         __DSB();
@@ -147,6 +182,27 @@ void UsbDebug_Process(void)
         (unsigned)Motor_ReadEncoder(MOTOR_REAR_RIGHT), pwm[MOTOR_FRONT_LEFT], pwm[MOTOR_REAR_LEFT],
         pwm[MOTOR_FRONT_RIGHT], pwm[MOTOR_REAR_RIGHT]);
     if (len > 0 && (size_t)len < sizeof(row)) {
+        /* 同一批发送，在原有帧之后附加取货里程。原遥测列顺序保持兼容。 */
+        int extra = StationRoute_FormatPickTravel(row + len, (unsigned)(sizeof(row) - len));
+        if (extra > 0 && (size_t)extra < sizeof(row) - len) len += extra;
+        extra = AutoPick_FormatTrace(row + len, (unsigned)(sizeof(row) - len), now);
+        if (extra > 0 && (size_t)extra < sizeof(row) - len) len += extra;
+        /* 在开始键之前即可核对启动参考；不占用行车遥测带宽。 */
+        uint8_t pose[ARM_AXIS_COUNT];
+        int8_t trim;
+        if (!ArmServo_GetTarget(pose) && ArmServo_GetReference(pose, &trim)) {
+            extra = snprintf(row + len, sizeof(row) - len, "H7A1,%lu,%u,%u,%u,%u,%d\n",
+                             (unsigned long)now, (unsigned)pose[0], (unsigned)pose[1],
+                             (unsigned)pose[2], (unsigned)pose[3], (int)trim);
+            if (extra > 0 && (size_t)extra < sizeof(row) - len) len += extra;
+        }
+#ifdef H7_FIFTH_PICK_DEBUG
+        static unsigned replay_tick;
+        if (++replay_tick % 2 == 0) {
+            int fault_len = LineFollow_FormatWheelFault(row, sizeof(row));
+            if (fault_len > 0) len = fault_len;
+        }
+#endif
         PicoLink_Send((const uint8_t *)row, (uint16_t)len);
 #if defined(H7_DEBUG_USB)
         /* CDC 忙时丢弃本次遥测，主循环继续处理电机和传感器。 */
