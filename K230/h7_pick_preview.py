@@ -112,7 +112,7 @@ SEARCH_MIN_V, SEARCH_MAX_V = 195, 465
 # 第五站右转后，实测粉块质心可高至第 97 行，绿块质心约在第 171 行。
 FIFTH_SEARCH_MIN_V = 80
 # 仅此窗口允许闭爪流程开始。
-WINDOW_U, WINDOW_V = 14, 14
+WINDOW_U, WINDOW_V = 16, 16
 # 完整物块须同时满足外形、实际着色像素数和填充率。示教外框约 80×98。
 MIN_PICK_PIXELS = 1800
 MIN_PICK_FILL = 0.45

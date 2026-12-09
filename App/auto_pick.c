@@ -13,7 +13,7 @@ enum {
     BIN1_BASE = 96, BIN2_BASE = 85, CARRY_B = 78, CARRY_C = 45,
     OPEN = 0, CLOSED = 50,
     /* 车前后对应图像横轴，与 K230 的 WINDOW_U 同步。 */
-    FORE_WINDOW_PX = 14, SIDE_WINDOW_PX = 14, FIFTH_FORE_REENTER_PX = 24, BRAKE_MS = 220,
+    FORE_WINDOW_PX = 16, SIDE_WINDOW_PX = 16, FIFTH_FORE_REENTER_PX = 24, BRAKE_MS = 220,
     UNCOVER_STEP_MM = 6, STEP_TIMEOUT_MS = 1800, MAX_TRAVEL_MM = 200,
     ALIGN_TIMEOUT_MS = 25000, SERVO_SETTLE_MS = 350,
     BIN_SETTLE_MS = 300, BIN_OPEN_HOLD_MS = 300,
@@ -163,9 +163,13 @@ static void drive(float forward, float left, uint32_t now, uint32_t elapsed)
 
 /* 视觉外环先启用比例项。输出是目标轮速混控前的车身速度（mm/s），
  * 增益调响应快慢，不依赖像素到实际位移的标定。下限用于克服重车静摩擦。 */
-static float pixel_speed(int error)
+static float pixel_speed(int error, AlignAxis axis)
 {
-    float speed = fminf(48.0f, fmaxf(16.0f, 0.65f * abs(error)));
+    const float pixels = (float)abs(error);
+    /* 近窗时横移使用较高的起步速度；远端沿用同一比例曲线。 */
+    const float min_mm_s = axis == LEFT_RIGHT ? 40.0f : 32.0f;
+    float speed = 0.65f * pixels + 1.15f * fmaxf(0.0f, pixels - 40.0f);
+    speed = fminf(120.0f, fmaxf(min_mm_s, speed));
     /* 返回与像素偏差反号的速度，调用处按相机安装方向映射。 */
     return error < 0 ? speed : -speed;
 }
@@ -237,7 +241,7 @@ static void observe(uint32_t now, uint32_t elapsed)
     if (abs(p.du) > fore_limit) {
         job.axis = FORE_AFT;
         job.status = "ALIGN F/B";
-        drive(camera_sign * pixel_speed(p.du), 0, now, elapsed);
+        drive(camera_sign * pixel_speed(p.du, FORE_AFT), 0, now, elapsed);
         return;
     }
     if (job.axis == FORE_AFT) {
@@ -256,11 +260,11 @@ static void observe(uint32_t now, uint32_t elapsed)
         /* 左右已入窗时补齐剩余的前后误差，沿用横移计时和严格的夹取窗口。 */
         if (job.fifth && abs(p.dv) <= SIDE_WINDOW_PX && abs(p.du) > FORE_WINDOW_PX) {
             job.status = "ALIGN F/B";
-            drive(camera_sign * pixel_speed(p.du), 0, now, elapsed);
+            drive(camera_sign * pixel_speed(p.du, FORE_AFT), 0, now, elapsed);
             return;
         }
         job.status = "ALIGN L/R";
-        drive(0, -camera_sign * pixel_speed(p.dv), now, elapsed);
+        drive(0, -camera_sign * pixel_speed(p.dv, LEFT_RIGHT), now, elapsed);
         return;
     }
     brake(now);

@@ -140,7 +140,7 @@ void MX_TIM3_Init(void)
   htim3.Instance = TIM3;
   htim3.Init.Prescaler = 0;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim3.Init.Period = 9999;
+  htim3.Init.Period = 11999;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
@@ -279,12 +279,12 @@ void MX_TIM8_Init(void)
 
 }
 
-/* APB1、APB2 定时器均为 200 MHz。分频到 1 MHz 后，舵机脉宽以微秒计。 */
+/* APB1、APB2 定时器均为 240 MHz。分频到 1 MHz 后，舵机脉宽以微秒计。 */
 static void init_servo_timer(TIM_HandleTypeDef *timer, TIM_TypeDef *instance,
                              uint32_t first_channel, uint32_t second_channel)
 {
   timer->Instance = instance;
-  timer->Init.Prescaler = 199;
+  timer->Init.Prescaler = 239;
   timer->Init.CounterMode = TIM_COUNTERMODE_UP;
   timer->Init.Period = 19999;
   timer->Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;

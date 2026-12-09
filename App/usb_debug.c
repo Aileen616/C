@@ -151,7 +151,7 @@ void UsbDebug_Process(void)
     }
     if (pending & CMD_STOP) StationRoute_Cancel();
     else if (pending & CMD_FIRST) StationRoute_RequestUsbStart(STATION_FIRST);
-    else if (pending & CMD_THIRD) StationRoute_RequestUsbStart(STATION_THIRD);
+    else if (pending & CMD_THIRD) StationRoute_RequestUsbStart(STATION_SECOND);
     else if (pending & CMD_FULL) StationRoute_RequestUsbStart(STATION_FIFTH);
     if (now - last_ms < 20U) {
         return;

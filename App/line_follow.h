@@ -20,6 +20,7 @@ void LineFollow_PrepareRestart(void);
 void LineFollow_Update(const ImuGyroSample *gyro, float *bias_dps, uint32_t elapsed_ms);
 float LineFollow_DistanceMm(void);
 float LineFollow_ForwardMm(void);
+float LineFollow_ForwardSpeedMmS(void);
 float LineFollow_YawDeg(void);
 /* 相对当前车头设置新目标，向左为正。DriveMap(0,0) 绕原地闭环转向。 */
 void LineFollow_BeginRelativeTurn(float degrees);
@@ -35,5 +36,7 @@ int LineFollow_FormatWheelFault(char *out, unsigned size);
 #endif
 /* 窄线偏差只调横移，IMU 全程锁定起步航向。看见横线时关闭横移。 */
 bool LineFollow_Drive(float forward_mm_s, float offset, bool track_narrow_line, uint32_t elapsed_ms);
+bool LineFollow_DriveLimited(float forward_mm_s, float offset, bool track_narrow_line,
+                             uint32_t elapsed_ms, float forward_limit_mm_s);
 
 #endif

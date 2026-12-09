@@ -30,6 +30,8 @@ bool Motor_Init(void);
 bool Motor_SetDuty(const int16_t duty[MOTOR_WHEEL_COUNT]);
 /* 车轮坐标占空比：每个轮子的正值都指向车体前进方向。 */
 bool Motor_SetWheelDuty(const int16_t duty[MOTOR_WHEEL_COUNT]);
+/* 循迹临近边缘或横线时更快降低占空比，起步斜率和换向等待照常。 */
+bool Motor_SetLineBrakeDuty(const int16_t duty[MOTOR_WHEEL_COUNT]);
 /* 麦克纳姆 X 布局。方向 1~10，档位 1~3。掩码及额外翻转位按 MotorWheel，
  * invert 为 0 时使用当前 H7 小车的默认轮向。 */
 bool Motor_Drive(MotorDirection direction, uint8_t level, uint8_t mask, uint8_t invert);

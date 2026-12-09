@@ -24,7 +24,7 @@ ROUTE_COLUMNS = ",route_state,travel_mm,yaw_cdeg"
 HEADERS = {17: COLUMNS, 20: COLUMNS + ROUTE_COLUMNS,
            22: COLUMNS + ROUTE_COLUMNS + ",station_count,target_station"}
 HEADERS[23] = HEADERS[22] + ",grab_active"
-RUN_TARGETS = {"first-run": 1, "third-run": 3, "full-run": 5}
+RUN_TARGETS = {"first-run": 1, "third-run": 2, "full-run": 5}
 
 
 def devices():
@@ -152,7 +152,7 @@ def run_to_station(port, target):
     with serial_port(port) as fd:
         stable = 0
         fields, stream = telemetry_stream(fd, 25)
-        if fields < {1: 20, 3: 22, 5: 23}[target]:
+        if fields < {1: 20, 2: 22, 5: 23}[target]:
             raise RuntimeError(f"固件未提供第 {target} 站试跑所需的遥测，本次未发车")
         print(HEADERS[fields], flush=True)
         for row in stream:
@@ -164,7 +164,8 @@ def run_to_station(port, target):
             centered = (1 <= len(bits) <= 4 and bits[-1] - bits[0] + 1 == len(bits)
                         and abs(sum(bits) / len(bits) - 3.5) <= 1.5)
             ready = (data[1] and data[5] and (data[0] - data[3]) % 2**32 < 45
-                     and centered and max(map(abs, data[6:9])) <= 3000)
+                     and (data[4] == 0xFF if target == 2 else centered)
+                     and max(map(abs, data[6:9])) <= 3000)
             stable = stable + 1 if ready else 0
             if stable >= 5:
                 initial_state = data[17]
@@ -173,14 +174,14 @@ def run_to_station(port, target):
             raise RuntimeError("探头或 IMU 未就绪，本次未发车")
 
         print("起点检查通过，发送一次启动", file=sys.stderr, flush=True)
-        start = {1: b"\nH7-FIRST-START\n", 3: b"\nH7-THIRD-START\n", 5: b"\nH7-FULL-START\n"}[target]
+        start = {1: b"\nH7-FIRST-START\n", 2: b"\nH7-THIRD-START\n", 5: b"\nH7-FULL-START\n"}[target]
         finished = False
         entered = False
         try:
             if os.write(fd, start) != len(start):
                 raise RuntimeError("启动命令写入不完整")
             termios.tcdrain(fd)
-            for row in rows(fd, {1: 18, 3: 50, 5: 100}[target]):
+            for row in rows(fd, {1: 18, 2: 50, 5: 100}[target]):
                 data = [int(x) for x in row.split(",")]
                 if len(data) != fields:
                     continue

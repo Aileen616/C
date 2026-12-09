@@ -19,12 +19,13 @@ static const WheelPins wheels[MOTOR_WHEEL_COUNT] = {
     {BIN1_2_GPIO_Port, BIN1_2_Pin, BIN2_2_GPIO_Port, BIN2_2_Pin, TIM_CHANNEL_4, &htim8}  /* U8 右后 PC5/PD10，PB1，PC6/PC7 */
 };
 
-enum { RAMP_INTERVAL_MS = 10, RAMP_STEP_PERMILLE = 8, REVERSE_PAUSE_MS = 100 };
+enum { RAMP_INTERVAL_MS = 10, RAMP_STEP_PERMILLE = 8, LINE_BRAKE_STEP_PERMILLE = 32, REVERSE_PAUSE_MS = 100 };
 static int16_t target[MOTOR_WHEEL_COUNT];
 static int16_t applied[MOTOR_WHEEL_COUNT];
 static int8_t last_sign[MOTOR_WHEEL_COUNT];
 static uint8_t ramp_ms;
-static uint8_t quiet_ms = REVERSE_PAUSE_MS;
+static volatile bool line_braking;
+static uint8_t quiet_ms[MOTOR_WHEEL_COUNT];
 static volatile uint16_t remaining_ms;
 static volatile bool initialized;
 
@@ -41,7 +42,7 @@ static void write_wheel(unsigned i, int16_t duty)
     applied[i] = duty;
     if (duty != 0) {
         last_sign[i] = duty > 0 ? 1 : -1;
-        quiet_ms = 0;
+        quiet_ms[i] = 0;
     }
 }
 
@@ -50,7 +51,6 @@ static void brake_all(void)
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
         if (applied[i] != 0) {
             write_wheel(i, 0);
-            quiet_ms = 0;
         }
     }
     ramp_ms = 0;
@@ -87,7 +87,7 @@ void Motor_Stop(void)
     __set_PRIMASK(irq);
 }
 
-bool Motor_SetDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
+static bool set_duty(const int16_t duty[MOTOR_WHEEL_COUNT], bool wheel_coordinates, bool brake_faster)
 {
     if (!initialized || duty == NULL) {
         Motor_Stop();
@@ -103,25 +103,29 @@ bool Motor_SetDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
     uint32_t irq = __get_PRIMASK();
     __disable_irq();
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
-        target[i] = duty[i];
+        /* 实车左侧两轮电气极性反向，遥控和自动循迹共用这一处换算。 */
+        bool invert = wheel_coordinates && (i == MOTOR_FRONT_LEFT || i == MOTOR_REAR_LEFT);
+        target[i] = invert ? -duty[i] : duty[i];
     }
+    line_braking = brake_faster;
     remaining_ms = MOTOR_TIMEOUT_MS;
     __set_PRIMASK(irq);
     return true;
 }
 
+bool Motor_SetDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
+{
+    return set_duty(duty, false, false);
+}
+
 bool Motor_SetWheelDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
 {
-    int16_t output[MOTOR_WHEEL_COUNT];
-    for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
-        if (!duty || duty[i] < -MOTOR_MAX_DUTY_PERMILLE || duty[i] > MOTOR_MAX_DUTY_PERMILLE) {
-            Motor_Stop();
-            return false;
-        }
-        /* 实车左侧两轮电气极性反向，遥控和自动循迹共用这一处换算。 */
-        output[i] = (i == MOTOR_FRONT_LEFT || i == MOTOR_REAR_LEFT) ? -duty[i] : duty[i];
-    }
-    return Motor_SetDuty(output);
+    return set_duty(duty, true, false);
+}
+
+bool Motor_SetLineBrakeDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
+{
+    return set_duty(duty, true, true);
 }
 
 bool Motor_Drive(MotorDirection direction, uint8_t level, uint8_t mask, uint8_t invert)
@@ -199,35 +203,34 @@ void Motor_Tick1ms(void)
     if (!initialized) {
         return;
     }
-    bool reversing = false;
-    bool moving = false;
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
-        moving |= applied[i] != 0;
-        reversing |= target[i] * last_sign[i] < 0;
-    }
-    if (!moving && quiet_ms < REVERSE_PAUSE_MS) {
-        ++quiet_ms;
+        if (applied[i] == 0 && quiet_ms[i] < REVERSE_PAUSE_MS) ++quiet_ms[i];
     }
     if (remaining_ms == 0) {
         return;
     }
-    if (--remaining_ms == 0 || (reversing && quiet_ms < REVERSE_PAUSE_MS)) {
+    if (--remaining_ms == 0) {
         brake_all();
         return;
     }
-    if (++ramp_ms < RAMP_INTERVAL_MS) {
-        return;
-    }
-    ramp_ms = 0;
+    bool ramp_due = ++ramp_ms >= RAMP_INTERVAL_MS;
+    if (ramp_due) ramp_ms = 0;
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
+        /* 单轮需要反转时立即短刹，独立累计零输出时间。 */
+        if (target[i] * last_sign[i] < 0 && quiet_ms[i] < REVERSE_PAUSE_MS) {
+            if (applied[i] != 0) write_wheel(i, 0);
+            continue;
+        }
+        if (!ramp_due) continue;
         int step = target[i] - applied[i];
         if (step == 0) {
             continue;
         }
-        if (step > RAMP_STEP_PERMILLE) {
-            step = RAMP_STEP_PERMILLE;
-        } else if (step < -RAMP_STEP_PERMILLE) {
-            step = -RAMP_STEP_PERMILLE;
+        int max_step = line_braking && step * applied[i] < 0 ? LINE_BRAKE_STEP_PERMILLE : RAMP_STEP_PERMILLE;
+        if (step > max_step) {
+            step = max_step;
+        } else if (step < -max_step) {
+            step = -max_step;
         }
         write_wheel(i, target[i] == 0 ? 0 : applied[i] + step);
     }

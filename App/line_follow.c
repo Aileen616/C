@@ -5,13 +5,16 @@
 
 /* 载重循迹：从原倍率 1.20 提到 1.45，前进、横向纠偏一起缩放。 */
 static const float tracking_speed_scale = 1.45f;
-enum { STALL_MS = 750, PRECISION_DUTY_LIMIT = 240, TRACK_DUTY_LIMIT = 290 };
+/* 横向纠偏每 10 ms 最多改变 6 mm/s，单位 mm/s²。 */
+static const float tracking_side_accel = 600.0f;
+enum { STALL_MS = 750, PRECISION_DUTY_LIMIT = 240 };
 static struct {
     uint16_t count[MOTOR_WHEEL_COUNT];
     uint32_t still_ms[MOTOR_WHEEL_COUNT];
     float speed[MOTOR_WHEEL_COUNT], integral[MOTOR_WHEEL_COUNT];
     int direction[MOTOR_WHEEL_COUNT];
     float distance, forward_mm, planar_mm, yaw, yaw_rate, reference_yaw, side_trim;
+    float tracking_side_speed;
     RoutePosition position;
     uint32_t gyro_ms;
     bool have_gyro;
@@ -144,6 +147,12 @@ void LineFollow_Update(const ImuGyroSample *gyro, float *bias, uint32_t elapsed)
 
 float LineFollow_DistanceMm(void) { return motion.distance; }
 float LineFollow_ForwardMm(void) { return motion.forward_mm; }
+float LineFollow_ForwardSpeedMmS(void)
+{
+    float sum = 0;
+    for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) sum += motion.speed[i];
+    return sum / MOTOR_WHEEL_COUNT;
+}
 float LineFollow_YawDeg(void) { return motion.yaw; }
 float LineFollow_HeadingErrorDeg(void) { return motion.yaw - motion.reference_yaw; }
 
@@ -171,6 +180,7 @@ void LineFollow_PrepareRestart(void)
     memset(motion.integral, 0, sizeof(motion.integral));
     memset(motion.direction, 0, sizeof(motion.direction));
     motion.side_trim = 0;
+    motion.tracking_side_speed = 0;
 }
 
 static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed, int duty_limit)
@@ -191,8 +201,10 @@ static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed, int duty_l
     return direction * (int16_t)limit(demand, 0, duty_limit);
 }
 
-static bool drive_body(float forward, float side, uint32_t elapsed, int duty_limit)
+static bool drive_body(float forward, float side, uint32_t elapsed, bool tracking, bool line_braking)
 {
+    const float wheel_limit_mm_s = tracking ? 350.0f : 150.0f;
+    const int duty_limit = tracking ? MOTOR_MAX_DUTY_PERMILLE : PRECISION_DUTY_LIMIT;
     /* 航向误差和实测角速度共同决定回正轮速差。 */
     float error = LineFollow_HeadingErrorDeg();
     float turn = limit(-4.0f * error - 1.6f * motion.yaw_rate, -60, 60);
@@ -202,7 +214,7 @@ static bool drive_body(float forward, float side, uint32_t elapsed, int duty_lim
         turn = copysignf(16.0f, -error);
     /* 轮速接近上限时，先等比缩小纵向和横向速度，保留回正所需的轮速差。 */
     float translation = fabsf(forward) + fabsf(side);
-    float available = 150.0f - (turn < 0 ? -turn : turn);
+    float available = wheel_limit_mm_s - fabsf(turn);
     if (translation > available) {
         float scale = available / translation;
         forward *= scale;
@@ -225,7 +237,7 @@ static bool drive_body(float forward, float side, uint32_t elapsed, int duty_lim
         }
         duty[i] = wheel_duty(i, target[i], elapsed, duty_limit);
     }
-    bool ok = Motor_SetWheelDuty(duty);
+    bool ok = line_braking ? Motor_SetLineBrakeDuty(duty) : Motor_SetWheelDuty(duty);
 #ifdef H7_FIFTH_PICK_DEBUG
     record_wheels(target, !ok, -1);
 #endif
@@ -234,24 +246,39 @@ static bool drive_body(float forward, float side, uint32_t elapsed, int duty_lim
 
 bool LineFollow_DriveMap(float forward, float left, uint32_t elapsed)
 {
+    motion.tracking_side_speed = 0;
     float heading = LineFollow_HeadingErrorDeg() * 0.017453293f;
     return drive_body(forward*cosf(heading) + left*sinf(heading),
-                      left*cosf(heading) - forward*sinf(heading), elapsed, PRECISION_DUTY_LIMIT);
+                      left*cosf(heading) - forward*sinf(heading), elapsed, false, false);
 }
 
 bool LineFollow_Drive(float forward, float offset, bool track_narrow_line, uint32_t elapsed)
 {
+    return LineFollow_DriveLimited(forward, offset, track_narrow_line, elapsed, INFINITY);
+}
+
+bool LineFollow_DriveLimited(float forward, float offset, bool track_narrow_line, uint32_t elapsed,
+                             float forward_limit_mm_s)
+{
     float side = 0;
+    float deviation = fabsf(offset);
     if (track_narrow_line) {
         float dt = elapsed * 0.001f;
         /* 持续偏线时补足横移速度；偏差变大时减小纵向步速，给横移留出时间。 */
         motion.side_trim = limit(motion.side_trim + dt * (22.0f * offset - 1.2f * motion.side_trim), -32, 32);
         side = limit(30.0f * offset + motion.side_trim, -95, 95);
-        forward = forward * tracking_speed_scale / (1.0f + 0.27f * fabsf(offset));
-        side *= tracking_speed_scale;
+        forward = forward * tracking_speed_scale / (1.0f + 0.27f * deviation);
+        /* 偏到外侧后让出前进速度给横移，最外两路见线时专心横移。 */
+        forward *= limit((3.0f - deviation) / 1.5f, 0.0f, 1.0f);
+        float max_step = tracking_side_accel * dt;
+        motion.tracking_side_speed += limit(side * tracking_speed_scale - motion.tracking_side_speed,
+                                            -max_step, max_step);
+        side = motion.tracking_side_speed;
     } else {
         motion.side_trim = 0;
+        motion.tracking_side_speed = 0;
     }
-    return drive_body(forward, side, elapsed,
-                      track_narrow_line ? TRACK_DUTY_LIMIT : PRECISION_DUTY_LIMIT);
+    bool slowing = forward >= forward_limit_mm_s;
+    return drive_body(fminf(forward, forward_limit_mm_s), side, elapsed, track_narrow_line,
+                      slowing || !track_narrow_line || deviation > 1.5f || forward == 0.0f);
 }

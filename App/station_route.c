@@ -17,10 +17,11 @@ typedef enum {
     SETTLE_THREE, PICK_GYRO_ZERO, PLACE_CROSS,
     REPEAT_RETURN = 28, REPEAT_READY, /* 27 是旧固件放框后停车的遥测编号。 */
     REPEAT_CHECK_START, ARM_HOME, HOME_TIMEOUT, OPEN_FIRST, WAIT_FIFTH_ARM, WAIT_PICK_POSE,
-    FIFTH_TURN, FIFTH_PICK, TURN_TIMEOUT
+    FIFTH_TURN, FIFTH_PICK, TURN_TIMEOUT, BRAKE_CONFIRM
 } RouteState;
 
-typedef enum { FROM_ORIGIN, FROM_FIRST_CROSS, FROM_GRIP_POSITION, FROM_REPEAT_POSITION, FROM_FIFTH_CROSS } StartPosition;
+typedef enum { FROM_ORIGIN, FROM_FIRST_CROSS, FROM_GRIP_POSITION, FROM_REPEAT_POSITION, FROM_FIFTH_CROSS,
+               FROM_TRIAL_CROSS } StartPosition;
 #if !defined(H7_FIFTH_PICK_DEBUG)
 #if defined(H7_PICK_REPEAT)
 static const StartPosition first_start = FROM_REPEAT_POSITION;
@@ -50,6 +51,11 @@ enum {
 };
 /* 横线厚约 20 mm，目标站从初次检测前沿起慢走 6 mm，余量留给刹停。 */
 static const float cross_advance_mm = 6.0f;
+/* 站距预测只负责限速；下面是首次带载复测的制动参数。 */
+static const float station_pitch_mm = 470.0f, approach_margin_mm = 25.0f;
+static const float brake_decel_mm_s2 = 450.0f, brake_delay_s = 0.050f, entry_mm_s = 42.0f;
+static const float straight_base_mm_s = 210.0f;
+static const float curve_base_mm_s = 155.0f;
 static const float fifth_turn_tolerance_deg = 3.0f;
 /* 横移前后的纵向坐标均以本站刹稳位置为零。单位分别为 mm、mm/s。 */
 static const float seek_forward_tolerance_mm = 1.0f;
@@ -66,6 +72,14 @@ static struct {
     unsigned samples, wide_frames, bend_frames, stations_seen, clear_frames;
     float bias_sum, bias, line_offset, cross_start_mm, last_marker_mm, segment_travel_mm;
 } route = { .target = STATION_FIFTH };
+
+/* 最近一次停车的编码器记录。位置均用同一纵向里程坐标。 */
+static struct {
+    unsigned station;
+    float entry_speed, edge_mm, brake_mm, rest_mm;
+    bool braking, stopped;
+    uint32_t report_ms;
+} park;
 
 /* 每站独立记录原点，横向正值始终表示车左。 */
 static struct {
@@ -86,13 +100,17 @@ static bool off_route(void)
 
 bool StationRoute_Active(void)
 {
-    return (route.state >= CALIBRATING && route.state <= SETTLING) ||
+    return (route.state >= CALIBRATING && route.state <= SETTLING) || route.state == BRAKE_CONFIRM ||
            route.state == PICK_GYRO_ZERO || route.state == ARM_HOME || route.state == WAIT_FIFTH_ARM ||
            route.state == FIFTH_TURN || route.state == FIFTH_PICK ||
            off_route() || AutoPick_Active();
 }
 
-unsigned StationRoute_StateId(void) { return (unsigned)route.state; }
+unsigned StationRoute_StateId(void)
+{
+    /* USB 试跑工具将 5 识别为正在刹停，两个停车确认阶段共用该编号。 */
+    return route.state == BRAKE_CONFIRM ? SETTLING : (unsigned)route.state;
+}
 unsigned StationRoute_StationsSeen(void) { return route.stations_seen; }
 StationTarget StationRoute_Target(void) { return route.target; }
 bool StationRoute_Grabbing(void) { return AutoPick_Active(); }
@@ -113,15 +131,15 @@ const char *StationRoute_Status(void)
         [STOP_KEY]="STOP KEY", [CHECK_STOP]="CHECK STOP", [HEADING_ERROR]="HEADING ERR",
         [RETURN_ORIGIN]="RETURN POS", [FIND_ROUTE]="FIND LINE",
         [CHECK_RETURN]="CHECK RETURN", [PLACE_CROSS]="PLACE ON CROSS", [WAIT_FIFTH_ARM]="WAIT HOME2",
-        [FIFTH_TURN]="TURN RIGHT 90", [TURN_TIMEOUT]="TURN TIMEOUT",
+        [FIFTH_TURN]="TURN RIGHT 90", [TURN_TIMEOUT]="TURN TIMEOUT", [BRAKE_CONFIRM]="CHECK CROSS",
         [REPEAT_RETURN]="RETURN START", [REPEAT_READY]="BACK AT START", [REPEAT_CHECK_START]="WAIT START MASK",
         [ARM_HOME]="ARM HOME", [HOME_TIMEOUT]="HOME TIMEOUT", [OPEN_FIRST]="OPEN FIRST"
     };
     if (route.state == AT_TARGET)
-        return route.target == STATION_THIRD ? "STOP 3" : "STOP 5";
-    if (route.target == STATION_THIRD && (route.state == STRAIGHT || route.state == CURVE) &&
+        return route.target == STATION_SECOND ? "STOP 2" : "STOP 5";
+    if (route.target == STATION_SECOND && (route.state == STRAIGHT || route.state == CURVE) &&
         route.marker == ON_MARKER)
-        return route.stations_seen == 1 ? "PASS 1" : "PASS 2";
+        return route.stations_seen == 0 ? "LEAVE START" : "PASS 1";
     if (route.state == IDLE || route.state == WAIT_LINE || route.state == WAIT_IMU ||
         route.state == ALIGN_LINE) {
         TrackingDigitalSample sample;
@@ -183,7 +201,7 @@ static bool centered(LineReading line)
 void StationRoute_RequestUsbStart(StationTarget target)
 {
     if (!StationRoute_Active() &&
-        (target == STATION_FIRST || target == STATION_THIRD || target == STATION_FIFTH))
+        (target == STATION_FIRST || target == STATION_SECOND || target == STATION_FIFTH))
         route.usb_request = target;
 }
 
@@ -195,10 +213,11 @@ static void start_run(StationTarget target, bool screen_controlled, StartPositio
     uint32_t now = HAL_GetTick();
     TrackingDigitalSample line;
     ImuGyroSample gyro;
-    bool on_cross = position == FROM_FIRST_CROSS || position == FROM_FIFTH_CROSS;
+    bool trial = position == FROM_TRIAL_CROSS;
+    bool on_cross = trial || position == FROM_FIRST_CROSS || position == FROM_FIFTH_CROSS;
     if (!read_sensors(now, position == FROM_ORIGIN || on_cross, &line, &gyro)) return;
     LineReading reading = LineFollow_Decode(line.black_mask);
-    if (on_cross && !reading.cross) {
+    if ((on_cross && !reading.cross) || (trial && line.black_mask != 0xFFU)) {
         finish(PLACE_CROSS);
         return;
     }
@@ -206,23 +225,27 @@ static void start_run(StationTarget target, bool screen_controlled, StartPositio
         finish(ALIGN_LINE);
         return;
     }
-    uint8_t angles[ARM_AXIS_COUNT];
-    ArmServo_GetTarget(angles);
-    if (angles[ARM_GRIPPER] != 0) { finish(OPEN_FIRST); return; }
+    if (!trial) {
+        uint8_t angles[ARM_AXIS_COUNT];
+        ArmServo_GetTarget(angles);
+        if (angles[ARM_GRIPPER] != 0) { finish(OPEN_FIRST); return; }
+    }
     bool resume = position == FROM_REPEAT_POSITION && route.state == REPEAT_READY;
     route.start_position = position;
     route.screen_controlled = screen_controlled;
     route.tick_ms = route.segment_ms = now;
     route.state = position == FROM_FIFTH_CROSS ? PICK_GYRO_ZERO : ARM_HOME;
+    if (trial) route.state = CALIBRATING;
     Motor_Stop();
     if (route.state == ARM_HOME && !ArmServo_AtHome()) ArmServo_Home();
     if (resume) return; /* 后续测试保留第一次按键的原点和航向。 */
     detour.recorded = false;
     route.target = target;
     route.stations_seen = route.clear_frames = 0;
-    route.marker = MARKER_ARMED;
+    route.marker = trial ? ON_MARKER : MARKER_ARMED;
     route.last_marker_mm = route.segment_travel_mm = 0;
     route.samples = route.wide_frames = route.bend_frames = 0;
+    park.braking = park.stopped = false;
     route.bias_sum = route.bias = route.line_offset = 0;
     route.line_seq = line.sequence;
     route.gyro_seq = gyro.sequence;
@@ -277,11 +300,12 @@ static void start_fifth_pick(void)
 
 static void calibrate(uint32_t now, const ImuGyroSample *gyro, LineReading line)
 {
-    if ((route.start_position == FROM_FIRST_CROSS || route.start_position == FROM_FIFTH_CROSS) && !line.cross) {
+    bool trial = route.start_position == FROM_TRIAL_CROSS;
+    if ((trial || route.start_position == FROM_FIRST_CROSS || route.start_position == FROM_FIFTH_CROSS) && !line.cross) {
         finish(PLACE_CROSS);
         return;
     }
-    if (route.state != PICK_GYRO_ZERO && !centered(line)) {
+    if (!trial && route.state != PICK_GYRO_ZERO && !centered(line)) {
         finish(ALIGN_LINE);
         return;
     }
@@ -325,7 +349,7 @@ static void calibrate(uint32_t now, const ImuGyroSample *gyro, LineReading line)
         route.segment_ms = route.last_line_ms = now;
         route.line_offset = line.offset;
         route.state = STRAIGHT;
-        if (!LineFollow_Drive(80, line.offset, true, PERIOD_MS)) finish(DRIVE_FAULT);
+        if (!LineFollow_Drive(trial ? 42.0f : straight_base_mm_s, line.offset, !trial, PERIOD_MS)) finish(DRIVE_FAULT);
     }
 }
 
@@ -336,6 +360,42 @@ static void start_next_segment(uint32_t now)
     route.segment_travel_mm = LineFollow_DistanceMm();
 }
 
+static bool next_marker_is_stop(void)
+{
+    return route.target != STATION_SECOND || route.stations_seen + 1U == STATION_SECOND;
+}
+
+static float station_speed_limit(float since_marker, float speed)
+{
+    if (!next_marker_is_stop()) return INFINITY;
+    float remaining = station_pitch_mm - since_marker - approach_margin_mm - speed * brake_delay_s;
+    return sqrtf(entry_mm_s * entry_mm_s + 2.0f * brake_decel_mm_s2 * fmaxf(0, remaining));
+}
+
+static bool time_to_brake(float forward_mm, float speed)
+{
+    float stopping_mm = speed * brake_delay_s + speed * speed / (2.0f * brake_decel_mm_s2);
+    return forward_mm - route.cross_start_mm + stopping_mm >= cross_advance_mm;
+}
+
+static void brake_at_marker(uint32_t now, RouteState next)
+{
+    Motor_Stop();
+    park.brake_mm = LineFollow_ForwardMm();
+    park.braking = true;
+    park.stopped = false;
+    route.settle_ms = now;
+    route.state = next;
+}
+
+static void count_marker(uint32_t now)
+{
+    route.wide_frames = 0;
+    route.last_line_ms = now;
+    route.last_marker_mm = route.cross_start_mm;
+    ++route.stations_seen;
+}
+
 static void observe_marker(uint32_t now, float forward_mm)
 {
     route.clear_frames = 0;
@@ -344,31 +404,54 @@ static void observe_marker(uint32_t now, float forward_mm)
         return;
     }
     if (route.marker != MARKER_ARMED) return;
-    if (route.wide_frames == 0) route.cross_start_mm = forward_mm;
-    if (++route.wide_frames < CROSS_FRAMES) return;
-    route.wide_frames = 0;
-    route.last_line_ms = now;
-    route.last_marker_mm = route.cross_start_mm;
-    ++route.stations_seen;
-    if (route.target == STATION_FIRST || route.target == STATION_FIFTH ||
-        route.stations_seen == (unsigned)route.target) {
+    bool stop = next_marker_is_stop();
+    float speed = fmaxf(0, LineFollow_ForwardSpeedMmS());
+    if (route.wide_frames == 0) {
+        route.cross_start_mm = forward_mm;
+        if (stop) {
+            park.station = route.stations_seen + 1U;
+            park.edge_mm = forward_mm;
+            park.entry_speed = speed;
+            park.braking = park.stopped = false;
+        }
+    }
+    if (++route.wide_frames < CROSS_FRAMES) {
+        if (stop && time_to_brake(forward_mm, speed)) brake_at_marker(now, BRAKE_CONFIRM);
+        return;
+    }
+    count_marker(now);
+    if (stop) {
         route.state = APPROACH;
         return;
     }
-    /* 原三站试跑仍直接通过前两站。 */
+    /* 底盘试跑直接通过第一条新横线。 */
     start_next_segment(now);
 }
 
-static void process_station_stop(uint32_t now, LineReading line)
+static void process_station_stop(uint32_t now, LineReading line, bool fresh)
 {
     uint32_t braked_ms = now - route.settle_ms;
-    if (braked_ms < SETTLE_MS) return;
-    if (!line.cross || braked_ms >= PARK_TIMEOUT_MS) {
+    bool still = braked_ms >= SETTLE_MS && LineFollow_WheelsStill(SETTLE_MS);
+    if (still && park.braking && !park.stopped) {
+        park.rest_mm = LineFollow_ForwardMm();
+        park.stopped = true;
+    }
+    if (braked_ms >= PARK_TIMEOUT_MS) {
         finish(CHECK_STOP);
         return;
     }
-    if (!LineFollow_WheelsStill(SETTLE_MS)) return;
-    if (route.target == STATION_THIRD) {
+    if (route.state == BRAKE_CONFIRM) {
+        if (fresh) route.wide_frames = line.cross ? route.wide_frames + 1U : 0;
+        if (route.wide_frames >= CROSS_FRAMES) {
+            count_marker(now);
+            route.state = SETTLING;
+        }
+        return;
+    }
+    if (!still || !line.cross) route.wide_frames = 0;
+    else if (fresh) ++route.wide_frames;
+    if (route.wide_frames < CROSS_FRAMES) return;
+    if (route.target == STATION_SECOND) {
         finish(AT_TARGET);
     } else if (route.stations_seen >= 1 && route.stations_seen <= PICK_STOP_COUNT) {
         begin_station_detour(now);
@@ -390,9 +473,16 @@ static void process_station_stop(uint32_t now, LineReading line)
 /* 遥测 H7P1 使用毫米，依次为偏离停车点的前向、左向位移以及累计平移行程。 */
 int StationRoute_FormatPickTravel(char *out, unsigned size)
 {
+    uint32_t now = HAL_GetTick();
+    if (park.stopped && now - park.report_ms >= 200U) {
+        park.report_ms = now;
+        return snprintf(out, size, "H7B1,%lu,%u,%ld,%ld,%ld,%ld\n", (unsigned long)now, park.station,
+                        (long)lroundf(park.entry_speed), (long)lroundf(park.edge_mm),
+                        (long)lroundf(park.brake_mm), (long)lroundf(park.rest_mm));
+    }
     if (!detour.recorded) return 0;
     return snprintf(out, size, "H7P1,%lu,%u,%ld,%ld,%ld\n", (unsigned long)HAL_GetTick(),
-                    (unsigned)route.state, (long)lroundf(detour.delta.forward),
+                    StationRoute_StateId(), (long)lroundf(detour.delta.forward),
                     (long)lroundf(detour.delta.left), (long)lroundf(detour.travel));
 }
 
@@ -558,11 +648,13 @@ static void observe_line(LineReading line, uint32_t now)
 {
     if (route.state == APPROACH) return;
     if (line.cross) {
+        route.line_offset = 0;
         observe_marker(now, LineFollow_ForwardMm());
         return;
     }
     route.wide_frames = 0;
     if (!line.normal) {
+        if (line.count) route.line_offset = 0; /* 宽线或多组黑点不能提供可靠的回找方向。 */
         route.clear_frames = 0;
         route.bend_frames = 0;
         return;
@@ -638,11 +730,12 @@ void StationRoute_Process(void)
         StationRoute_Cancel();
         return;
     }
+    if (usb_target == STATION_SECOND) start_run(STATION_SECOND, false, FROM_TRIAL_CROSS);
 #ifdef H7_FIFTH_PICK_DEBUG
-    if (usb_target == STATION_FIRST || ((start || pick) && Hmi_IsOnline()))
+    else if (usb_target == STATION_FIRST || ((start || pick) && Hmi_IsOnline()))
         start_run(STATION_FIFTH, usb_target != STATION_FIRST, FROM_FIFTH_CROSS);
 #else
-    if (pick && Hmi_IsOnline() && !StationRoute_Active() && !Motor_IsActive()) {
+    else if (pick && Hmi_IsOnline() && !StationRoute_Active() && !Motor_IsActive()) {
         /* 原地调试入口与第一站停车后的抓取走完全相同的流程。 */
         start_run(STATION_FIRST, true, FROM_GRIP_POSITION);
     } else if (usb_target) start_run(usb_target, false, usb_target == STATION_FIRST ? first_start : FROM_ORIGIN);
@@ -715,20 +808,22 @@ void StationRoute_Process(void)
         process_detour(now, sample.black_mask, fresh, elapsed);
         return;
     }
-    if (route.state == SETTLING) {
-        process_station_stop(now, line);
+    if (route.state == SETTLING || route.state == BRAKE_CONFIRM) {
+        bool fresh = sample.sequence != route.line_seq;
+        route.line_seq = sample.sequence;
+        process_station_stop(now, line, fresh);
         return;
     }
     if (!Motor_IsActive()) {
         finish(DRIVE_FAULT);
         return;
     }
-    bool first_segment = route.stations_seen == 0 ||
-                         (route.state == APPROACH && route.stations_seen == 1);
+    bool first_segment = route.start_position != FROM_TRIAL_CROSS &&
+                         (route.stations_seen == 0 || (route.state == APPROACH && route.stations_seen == 1));
     float since_marker = LineFollow_ForwardMm() - route.last_marker_mm;
     if (now - route.segment_ms >= (first_segment ? FIRST_SEGMENT_MS : NEXT_SEGMENT_MS) ||
         LineFollow_DistanceMm() - route.segment_travel_mm >= (first_segment ? 760.0f : 850.0f) ||
-        (route.stations_seen == 0 && LineFollow_ForwardMm() > 550.0f) ||
+        (first_segment && route.stations_seen == 0 && LineFollow_ForwardMm() > 550.0f) ||
         (!first_segment && since_marker > max_station_spacing_mm)) {
         finish(RUN_LIMIT);
         return;
@@ -740,12 +835,11 @@ void StationRoute_Process(void)
     if (sample.sequence != route.line_seq) {
         route.line_seq = sample.sequence;
         observe_line(line, now);
+        if (route.state == BRAKE_CONFIRM) return;
     }
     if (route.state == APPROACH) {
-        if (!line.cross || LineFollow_ForwardMm() - route.cross_start_mm >= cross_advance_mm) {
-            Motor_Stop();
-            route.state = SETTLING;
-            route.settle_ms = now;
+        if (!line.cross || time_to_brake(LineFollow_ForwardMm(), fmaxf(0, LineFollow_ForwardSpeedMmS()))) {
+            brake_at_marker(now, SETTLING);
             return;
         }
     } else if (!route.wide_frames) {
@@ -756,9 +850,16 @@ void StationRoute_Process(void)
             return;
         }
     }
+    if (line.count == 0) {
+        /* 只在原来的丢线窗口内回找。末次窄线偏向明确才继续侧移。 */
+        bool edge_seen = fabsf(route.line_offset) >= 1.5f;
+        if (!LineFollow_Drive(0, route.line_offset, edge_seen, elapsed)) finish(DRIVE_FAULT);
+        return;
+    }
     bool slow = !line.normal || route.state == APPROACH;
-    float speed = slow ? 42.0f : route.state == CURVE ? 70.0f : 80.0f;
+    float speed = slow ? 42.0f : route.state == CURVE ? curve_base_mm_s : straight_base_mm_s;
     /* 宽线的重心不能用来横移；车头参考仍是起步航向。 */
-    if (!LineFollow_Drive(speed, route.line_offset, !slow, elapsed))
+    float cap = slow ? entry_mm_s : station_speed_limit(since_marker, fmaxf(0, LineFollow_ForwardSpeedMmS()));
+    if (!LineFollow_DriveLimited(speed, route.line_offset, !slow, elapsed, cap))
         finish(DRIVE_FAULT);
 }
