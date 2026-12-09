@@ -97,6 +97,7 @@ void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision)
     if (AutoPick_Active()) return;
     Motor_Stop();
     if (!ArmServo_AtPose(pick_base(side), ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP)) {
+        K230_SetPickMode(K230_PICK_OFF);
         job = (PickJob){ .phase = FAILED, .status = side == PICK_RIGHT ? "CHECK HOME" : "CHECK HOME2" };
         return;
     }
@@ -306,7 +307,11 @@ void AutoPick_Process(uint32_t elapsed)
         if (now - job.settled < hold_ms) return;
         if (job.phase == LOWER) pose(CLOSE, pick_base(job.side), PICK_B, PICK_C, CLOSED, "PICK CLOSE", now);
         else if (job.phase == CLOSE) pose(LIFT, pick_base(job.side), CARRY_B, CARRY_C, CLOSED, "PICK LIFT", now);
-        else if (job.phase == LIFT) pose(TURN_TO_BIN, bin_base, CARRY_B, CARRY_C, CLOSED, "TURN TO BIN", now);
+        else if (job.phase == LIFT) {
+            /* 夹爪已闭合并完成稳定抬升。底盘和放置姿态仍由原状态机控制。 */
+            pose(TURN_TO_BIN, bin_base, CARRY_B, CARRY_C, CLOSED, "TURN TO BIN", now);
+            if (job.phase == TURN_TO_BIN) K230_SetPickMode(K230_PICK_DROP);
+        }
         else if (job.phase == TURN_TO_BIN) pose(RELEASE, bin_base, CARRY_B, CARRY_C, OPEN, "BIN RELEASE", now);
         else if (job.phase == RELEASE && job.finish == STAY_AT_BIN) {
             job.phase = DONE;
@@ -317,6 +322,10 @@ void AutoPick_Process(uint32_t elapsed)
         else if (job.phase == TURN_TO_HOME)
             pose(SET_HOME, home_base, ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP,
                  home1 ? "SET HOME1" : "SET HOME2", now);
-        else { job.phase = DONE; job.status = home1 ? "HOME1 READY" : "HOME2 READY"; }
+        else {
+            K230_SetPickMode(K230_PICK_OFF);
+            job.phase = DONE;
+            job.status = home1 ? "HOME1 READY" : "HOME2 READY";
+        }
     }
 }

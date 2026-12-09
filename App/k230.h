@@ -9,7 +9,8 @@ typedef enum {
     K230_EMPTY,        /* 有效的 E1 空场报告 */
     K230_TARGET,       /* 旧平面标定模式的 A1 毫米坐标 */
     K230_PICK_PIXEL,   /* 示教模式 P1，完整目标的像素偏差 */
-    K230_OCCLUDED      /* O2 可见部分给出移车方向，兼容旧 O1 前移报告。 */
+    K230_OCCLUDED,     /* O2 可见部分给出移车方向，兼容旧 O1 前移报告。 */
+    K230_DROP_PIXEL    /* D1 存放区红框中心，单位像素。 */
 } K230State;
 
 typedef struct {
@@ -22,16 +23,21 @@ typedef struct {
 typedef struct {
     uint32_t received_ms;
     uint16_t sequence;
-    uint8_t color, inside;
+    uint8_t color, inside; /* 单类 YOLO 取块报告以 0 表示未测颜色。 */
     int16_t du, dv;    /* 当前质心减去示教质心，单位像素 */
     char uncover;     /* O2 的 F/B/L/R 以右侧姿态为基准，由 H7 按当前抓取侧转换。 */
 } K230PickPixel;
 
+typedef struct {
+    uint16_t u, v;
+} K230DropPixel;
+
 void K230_Init(void);
 void K230_Process(void);
-/* 仅在停车观察和对准阶段开启视觉，结束时立即通知 K230 待机。 */
-typedef enum { K230_PICK_OFF, K230_PICK_STANDARD, K230_PICK_FIFTH } K230PickMode;
+/* 停车对准用取块报告，抬升完成后切换到红框。待机时仅保留取块预览。 */
+typedef enum { K230_PICK_OFF, K230_PICK_STANDARD, K230_PICK_FIFTH, K230_PICK_DROP } K230PickMode;
 void K230_SetPickMode(K230PickMode mode);
+bool K230_InDropMode(void);
 /* 当前识别阶段最近一条是否为新鲜的 P1、O1、O2 或空画面 N。 */
 bool K230_HasRecentPickReport(uint32_t max_age_ms);
 void K230_ReceiveIRQ(void);
@@ -39,5 +45,7 @@ void K230_ReceiveIRQ(void);
 K230State K230_GetLatest(K230Target *out);
 /* 完整和遮挡报告均返回时间戳、序号和颜色。仅 P1 有可用于对准的位置。 */
 K230State K230_GetPickObservation(K230PickPixel *out);
+/* 只能在存放区模式读取红框中心，绝不作为抓取像素偏差使用。 */
+bool K230_GetDropObservation(K230DropPixel *out);
 
 #endif

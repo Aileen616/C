@@ -14,16 +14,23 @@ static volatile uint32_t pending_ms;
 static K230State state;
 static K230Target latest;
 static K230PickPixel pixel;
+static K230DropPixel drop_pixel;
 static K230PickMode pick_mode;
 static bool saw_report;
 static uint32_t last_report_ms;
 static uint32_t last_request_ms;
 
+static bool pick_requested(void)
+{
+    return pick_mode == K230_PICK_STANDARD || pick_mode == K230_PICK_FIFTH;
+}
+
 static void send_pick_request(void)
 {
     /* 周期续约，K230 中途复位也能恢复；关闭命令丢失时相机会自行到期。 */
     static const uint8_t code[] = {
-        [K230_PICK_OFF] = '0', [K230_PICK_STANDARD] = '1', [K230_PICK_FIFTH] = '5'
+        [K230_PICK_OFF] = '0', [K230_PICK_STANDARD] = '1', [K230_PICK_FIFTH] = '5',
+        [K230_PICK_DROP] = '2'
     };
     uint8_t request[] = {'V', code[pick_mode], '\n'};
     HAL_UART_Transmit(&huart4, request, sizeof(request), 2);
@@ -34,6 +41,10 @@ void K230_SetPickMode(K230PickMode mode)
 {
     if (pick_mode == mode) return;
     pick_mode = mode;
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    pending = false;
+    __set_PRIMASK(mask);
     saw_report = false;
     state = K230_NO_TARGET;
     send_pick_request();
@@ -54,6 +65,7 @@ void K230_Init(void)
     SET_BIT(UART4->CR1, USART_CR1_RXNEIE_RXFNEIE);
     HAL_NVIC_SetPriority(UART4_IRQn, 6, 0);
     HAL_NVIC_EnableIRQ(UART4_IRQn);
+    send_pick_request();
 }
 
 void K230_ReceiveIRQ(void)
@@ -125,6 +137,15 @@ static K230State decode(char *payload, uint32_t timestamp)
 {
     if (!valid_crc(payload)) return K230_NO_TARGET; /* N 也在这里使旧目标失效 */
     if (strcmp(payload, "E1") == 0) return K230_EMPTY;
+    if (strncmp(payload, "D1,", 3) == 0) {
+        long seq, u, v;
+        char *p = payload + 3;
+        if (pick_mode != K230_PICK_DROP || !read_number(&p, 0, UINT16_MAX, ',', &seq) ||
+            !read_number(&p, 0, 639, ',', &u) || !read_number(&p, 0, 479, '\0', &v))
+            return K230_NO_TARGET;
+        drop_pixel = (K230DropPixel){(uint16_t)u, (uint16_t)v};
+        return K230_DROP_PIXEL;
+    }
     if (strncmp(payload, "O2,", 3) == 0) {
         long seq, color;
         char *p = payload + 3;
@@ -147,7 +168,7 @@ static K230State decode(char *payload, uint32_t timestamp)
         long seq, color, du, dv, inside;
         char *p = payload + 3;
         if (!read_number(&p, 0, UINT16_MAX, ',', &seq) ||
-            !read_number(&p, 1, 5, ',', &color) ||
+            !read_number(&p, 0, 5, ',', &color) ||
             !read_number(&p, -639, 639, ',', &du) ||
             !read_number(&p, -479, 479, ',', &dv) ||
             !read_number(&p, 0, 1, '\0', &inside)) return K230_NO_TARGET;
@@ -183,7 +204,7 @@ void K230_Process(void)
         latest.received_ms = timestamp;
         bool empty_scene = strcmp(frame, "N") == 0;
         state = decode(frame, timestamp);
-        if (pick_mode != K230_PICK_OFF) {
+        if (pick_requested()) {
             saw_report = empty_scene || state == K230_PICK_PIXEL || state == K230_OCCLUDED;
             last_report_ms = timestamp;
         }
@@ -193,8 +214,10 @@ void K230_Process(void)
 
 bool K230_HasRecentPickReport(uint32_t max_age_ms)
 {
-    return pick_mode != K230_PICK_OFF && saw_report && HAL_GetTick() - last_report_ms <= max_age_ms;
+    return pick_requested() && saw_report && HAL_GetTick() - last_report_ms <= max_age_ms;
 }
+
+bool K230_InDropMode(void) { return pick_mode == K230_PICK_DROP; }
 
 K230State K230_GetLatest(K230Target *out)
 {
@@ -206,7 +229,15 @@ K230State K230_GetLatest(K230Target *out)
 K230State K230_GetPickObservation(K230PickPixel *out)
 {
     K230_Process();
-    if (pick_mode == K230_PICK_OFF) return K230_NO_TARGET;
+    if (!pick_requested()) return K230_NO_TARGET;
     if (state == K230_PICK_PIXEL || state == K230_OCCLUDED) *out = pixel;
     return state;
+}
+
+bool K230_GetDropObservation(K230DropPixel *out)
+{
+    K230_Process();
+    if (!K230_InDropMode() || state != K230_DROP_PIXEL) return false;
+    *out = drop_pixel;
+    return true;
 }

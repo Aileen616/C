@@ -1,4 +1,4 @@
-"""车载上电入口。IDE 调试时可单独运行 h7_pick_preview.py。"""
+"""车载上电入口。默认取块预览，由 H7 切换到存放区识别。"""
 import sys
 import time
 from ybUtils.YbKey import YbKey
@@ -17,7 +17,7 @@ def boot_status(message):
 
 def camera_ready():
     # 初始化完成后才留下回执，拔掉 IDE 也可核对这次开机。
-    boot_status("READY LCD 640x480 UART1 115200")
+    boot_status("PICK_DROP_READY LCD 640x480 UART1 115200")
 
 
 key = YbKey()
@@ -33,7 +33,7 @@ else:
     try:
         sys.path.insert(0, APP_DIR)
         boot_status("STARTING")
-        from h7_pick_preview import run
+        from pick_drop_vision import run
         run(preview="lcd", on_ready=camera_ready)
     except Exception as error:
         try:
