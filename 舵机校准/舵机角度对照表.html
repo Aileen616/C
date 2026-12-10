@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>H7 小车舵机角度对照表</title>
+<style>
+  * { box-sizing: border-box }
+  body { max-width: 900px; margin: 32px auto; padding: 0 20px; color: #17282f; font: 16px/1.55 "Microsoft YaHei", sans-serif }
+  h1 { font-size: 1.7em }
+  h2 { font-size: 1.18em; margin: 1.45em 0 .4em }
+  p { margin: .45em 0 }
+  table { width: 100%; border-collapse: collapse; margin: .6em 0; font-variant-numeric: tabular-nums }
+  th, td { border: 1px solid #a7b7bc; padding: .35em .55em; text-align: center }
+  th { background: #edf3f3 }
+  th:first-child, td:first-child { text-align: left }
+  .sources { margin-top: 1.4em; font-size: .88em }
+  a { color: #135b70 }
+  @page { size: A4; margin: 15mm }
+  @media print { body { margin: 0; padding: 0; font-size: 10pt } .record { break-before: page } tr { break-inside: avoid } .record td { height: 10mm } }
+</style>
+<main>
+  <h1>H7 小车舵机角度对照表</h1>
+  <p>固件基准日期为 2026 年 12 月 10 日。表内为指令角，单位为度（°）。四个舵机均无角度反馈，实物位置需现场核对。</p>
+  <p><strong>A 云台（H2） · B 肩（H3） · C 肘（H4） · D 夹爪（H5）</strong></p>
+  <p>从车尾看向车头，A 为 0° 时朝左，180° 时朝右。原机械基准为 A=180°、B=65°、C=90° 时两段杆竖直。</p>
+  <h2>自动抓取</h2>
+  <table>
+    <thead><tr><th>动作</th><th>A 云台</th><th>B 肩</th><th>C 肘</th><th>D 夹爪</th></tr></thead>
+    <tbody>
+      <tr><td>观察、K230 对准</td><td>右抓 180／左抓 0</td><td>155</td><td>105</td><td>0</td></tr>
+      <tr><td>下臂到物块</td><td>右抓 180／左抓 0</td><td>160</td><td>110</td><td>0</td></tr>
+      <tr><td>原位夹紧</td><td>右抓 180／左抓 0</td><td>160</td><td>110</td><td><strong>50</strong></td></tr>
+      <tr><td>夹住并抬起</td><td>右抓 180／左抓 0</td><td>78</td><td>45</td><td>50</td></tr>
+      <tr><td>转到框上、停稳</td><td>右抓 96／左抓 85</td><td>78</td><td>45</td><td>50</td></tr>
+      <tr><td>框上松爪</td><td>右抓 96／左抓 85</td><td>78</td><td>45</td><td>0</td></tr>
+      <tr><td>放完后转向下一站</td><td>下一站右抓 180／左抓 0</td><td>78</td><td>45</td><td>0</td></tr>
+      <tr><td>恢复下一站观察姿态</td><td>下一站右抓 180／左抓 0</td><td>155</td><td>105</td><td>0</td></tr>
+    </tbody>
+  </table>
+  <p>第 <strong>1、3</strong> 站右抓，第 <strong>2、4、5</strong> 站左抓。第 1、3、4 站放完回左侧 HOME2，第 2 站放完回右侧 HOME1。第 5 站在框上松爪后停在 <strong>85／78／45／0</strong>。</p>
+  <p>前四站斜移回线时，机械臂继续执行抬升、转框和放置。斜移本身没有独立姿态。</p>
+  <h2>上电、回位与手动</h2>
+  <table>
+    <thead><tr><th>状态</th><th>A 云台</th><th>B 肩</th><th>C 肘</th><th>D 夹爪</th></tr></thead>
+    <tbody>
+      <tr><td>刚上电，等待启用</td><td colspan="4">四轴均无 PWM 脉冲</td></tr>
+      <tr><td>回位 ① 肩肘避让</td><td>保持原指令*</td><td>130</td><td>115</td><td>保持原指令*</td></tr>
+      <tr><td>回位 ② 转云台</td><td>HOME1 为 180／HOME2 为 0</td><td>130</td><td>115</td><td>保持原指令*</td></tr>
+      <tr><td>回位 ③ 最终观察姿态</td><td>HOME1 为 180／HOME2 为 0</td><td>155</td><td>105</td><td>0</td></tr>
+      <tr><td>手动调角</td><td colspan="4">各轴指令范围均为 0–180°</td></tr>
+      <tr><td>停住／抓取故障</td><td colspan="4">冻结当时已输出的指令角；首次回位中断且云台尚无参考时，撤去云台脉冲。</td></tr>
+    </tbody>
+  </table>
+  <p>* 冷启动且没有上次参考角时，第一步仅启用肩和肘，第二步启用云台，第三步启用夹爪。</p>
+  <p><strong>夹爪校准：</strong>自动抓取夹紧为 <strong>50°</strong>，手机按钮“夹紧”为 <strong>60°</strong>，张开均为 0°。用手机复现自动抓取时，把 D 手动调到 50°。</p>
+  <section class="record">
+    <h2>重新校准记录</h2>
+    <p>日期 ______________　记录人 ______________　物块／负载 __________________</p>
+    <p>打印后填写实物到位时采用的指令角。左右两侧分开记录，便于核对哪些参数可以共用。</p>
+    <table>
+      <thead><tr><th>姿态</th><th>A 云台 °</th><th>B 肩 °</th><th>C 肘 °</th><th>D 夹爪 °</th><th>实测现象</th></tr></thead>
+      <tbody>
+        <tr><td>回位避让</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>右侧观察 HOME1</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>左侧观察 HOME2</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>右侧下臂／张爪</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>左侧下臂／张爪</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>右侧夹紧</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>左侧夹紧</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>右侧抬起</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>左侧抬起</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>右抓放框／松爪</td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td>左抓放框／松爪</td><td></td><td></td><td></td><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <p class="sources">工程参数位置　<a href="../App/arm_servo.h">轴定义与 HOME</a> · <a href="../App/arm_servo.c">回位避让</a> · <a href="../App/auto_pick.c">抓取与放框</a> · <a href="../App/station_route.c">站点顺序</a> · <a href="../android/assets/app.js">手机夹爪按钮</a></p>
+  </section>
+</main>
+</html>

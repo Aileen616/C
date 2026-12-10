@@ -19,9 +19,9 @@
         },
         {
             "name": "PickDebug",
-            "displayName": "第一站停车点抓取测试",
+            "displayName": "从线路起点出发的五站抓取",
             "inherits": "Debug",
-            "cacheVariables": { "H7_PICK_DEBUG": "ON" }
+            "cacheVariables": { "H7_PICK_DEBUG": "ON", "H7_PICK_REPEAT": "OFF", "H7_FIFTH_PICK_DEBUG": "OFF" }
         },
         {
             "name": "FifthPickDebug",

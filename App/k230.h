@@ -37,6 +37,8 @@ void K230_Process(void);
 /* 停车对准用取块报告，抬升完成后切换到红框。待机时仅保留取块预览。 */
 typedef enum { K230_PICK_OFF, K230_PICK_STANDARD, K230_PICK_FIFTH, K230_PICK_DROP } K230PickMode;
 void K230_SetPickMode(K230PickMode mode);
+/* 仅接受相机收到本次就位标记之后采集的取块帧。 */
+void K230_BeginPickFrames(void);
 bool K230_InDropMode(void);
 /* 当前识别阶段最近一条是否为新鲜的 P1、O1、O2 或空画面 N。 */
 bool K230_HasRecentPickReport(uint32_t max_age_ms);

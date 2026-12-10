@@ -24,6 +24,7 @@ float LineFollow_ForwardSpeedMmS(void);
 float LineFollow_YawDeg(void);
 /* 相对当前车头设置新目标，向左为正。DriveMap(0,0) 绕原地闭环转向。 */
 void LineFollow_BeginRelativeTurn(float degrees);
+bool LineFollow_TurnInPlace(uint32_t elapsed_ms);
 float LineFollow_HeadingErrorDeg(void);
 /* 当前参考航向为基准，前、左为正；含离线期间的横移及视觉微调。 */
 typedef struct { float forward, left; } RoutePosition;
@@ -31,6 +32,10 @@ RoutePosition LineFollow_Position(void);
 /* 每周期前后、横向位移向量长度的累加；纯原地转动不计入底盘平移行程。 */
 float LineFollow_PlanarMm(void);
 bool LineFollow_DriveMap(float forward_mm_s, float left_mm_s, uint32_t elapsed_ms);
+/* 四轮沿车体横轴收中，正值向左。 */
+bool LineFollow_CenterOnLine(float left_mm_s, uint32_t elapsed_ms);
+/* 左向分量为正选左前，负选右前。仅驱动相应的对角轮组。 */
+bool LineFollow_DiagonalToLine(float left_mm_s, uint32_t elapsed_ms);
 #ifdef H7_FIFTH_PICK_DEBUG
 int LineFollow_FormatWheelFault(char *out, unsigned size);
 #endif

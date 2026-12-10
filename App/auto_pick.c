@@ -14,7 +14,8 @@ enum {
     OPEN = 0, CLOSED = 50,
     /* 车前后对应图像横轴，与 K230 的 WINDOW_U 同步。 */
     FORE_WINDOW_PX = 16, SIDE_WINDOW_PX = 16, FIFTH_FORE_REENTER_PX = 24, BRAKE_MS = 220,
-    UNCOVER_STEP_MM = 6, STEP_TIMEOUT_MS = 1800, MAX_TRAVEL_MM = 200,
+    UNCOVER_STEP_MM = 6, STEP_TIMEOUT_MS = 1800, MAX_TRAVEL_MM = 300,
+    FIFTH_FINE_WINDOW_PX = 32, FIFTH_FINE_EXTRA_MM = 60, FIFTH_NO_GAIN_MM = 18,
     ALIGN_TIMEOUT_MS = 25000, SERVO_SETTLE_MS = 350,
     BIN_SETTLE_MS = 300, BIN_OPEN_HOLD_MS = 300,
     ARM_TRAVEL_TIMEOUT_MS = 8000 - SERVO_SETTLE_MS
@@ -29,6 +30,9 @@ typedef struct {
     AlignAxis axis;
     const char *status;
     uint32_t align_since, since, braked, settled;
+    uint32_t started;
+    int32_t first_drive_ms, center_wait_ms;
+    bool capture_requested;
     bool fifth, lateral_started;
     bool settling, moving, have_frame, retryable;
     uint16_t seq;
@@ -36,6 +40,8 @@ typedef struct {
     uint8_t color;
     MotorDirection direction;
     float start_travel, move_start, moved_mm;
+    float fine_progress_mm;
+    int fine_error_px;
     RoutePosition segment_start, uncover_start;
     K230PickPixel last_pixel;
 } PickJob;
@@ -61,6 +67,9 @@ int AutoPick_FormatTrace(char *out, unsigned size, uint32_t now)
     if (!job.status) return 0;
     /* 保留 H7V1 字段。像素闭环没有预设毫米目标，仅遮挡前移报告定长目标。 */
     int goal = job.phase == UNCOVER ? 10 * UNCOVER_STEP_MM : 0;
+    if (job.phase != IDLE && job.started && (now / 20U) % 10U == 0U)
+        return snprintf(out, size, "H7L1,%lu,%lu,%ld,%ld\n", (unsigned long)now,
+            (unsigned long)job.started, (long)job.first_drive_ms, (long)job.center_wait_ms);
     return snprintf(out, size, "H7V1,%lu,%s,%u,%d,%d,%u,%u,%u,%d,%d\n",
         (unsigned long)now, job.status, (unsigned)job.last_pixel.sequence,
         (int)job.last_pixel.du, (int)job.last_pixel.dv, job.stable, job.moves,
@@ -79,6 +88,7 @@ static void fail(const char *reason)
 void AutoPick_Cancel(void)
 {
     if (AutoPick_Active()) fail("PICK STOP");
+    else if (!K230_InDropMode()) K230_SetPickMode(K230_PICK_OFF);
 }
 
 static void vision_failed(const char *reason)
@@ -90,6 +100,19 @@ static void vision_failed(const char *reason)
 static uint8_t pick_base(PickSide side)
 {
     return side == PICK_RIGHT ? ARM_HOME_BASE : ARM_HOME2_BASE;
+}
+
+void AutoPick_PrepareVision(K230PickMode vision)
+{
+    if (!AutoPick_Active() || job.phase == TURN_TO_HOME || job.phase == SET_HOME)
+        K230_SetPickMode(vision);
+}
+
+static bool request_settled_capture(void)
+{
+    if (!LineFollow_WheelsStill(BRAKE_MS)) return false;
+    K230_BeginPickFrames();
+    return true;
 }
 
 void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision)
@@ -104,8 +127,10 @@ void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision)
     uint32_t now = HAL_GetTick();
     job = (PickJob){ .phase = ALIGN, .side = side, .finish = finish, .status = "WAIT BLOCK", .align_since = now,
                      .fifth = vision == K230_PICK_FIFTH,
-                     .braked = now, .start_travel = LineFollow_PlanarMm() };
+                     .started = now, .first_drive_ms = -1, .center_wait_ms = -1,
+                     .braked = now - BRAKE_MS, .start_travel = LineFollow_PlanarMm() };
     K230_SetPickMode(vision);
+    job.capture_requested = request_settled_capture();
 }
 
 static void pose(Phase phase, int a, int b, int c, int d, const char *status, uint32_t now)
@@ -148,6 +173,7 @@ static void drive(float forward, float left, uint32_t now, uint32_t elapsed)
         job.move_start = LineFollow_PlanarMm();
         job.segment_start = pos;
         job.moved_mm = 0;
+        if (!job.moves) job.first_drive_ms = (int32_t)(now - job.started);
         ++job.moves;
     }
     job.direction = dir;
@@ -179,6 +205,13 @@ static void observe(uint32_t now, uint32_t elapsed)
     K230PickPixel p = {0};
     K230State view = K230_GetPickObservation(&p);
     if (now - p.received_ms > AUTO_PICK_FRESH_MS) view = K230_NO_TARGET;
+    if (view == K230_PICK_PIXEL) job.last_pixel = p;
+    float travel = LineFollow_PlanarMm() - job.start_travel;
+    bool fine = travel > MAX_TRAVEL_MM;
+    if (fine && (!job.fifth || travel >= MAX_TRAVEL_MM + FIFTH_FINE_EXTRA_MM || view == K230_OCCLUDED)) {
+        vision_failed("MOVE LIMIT");
+        return;
+    }
     if (job.moving) job.moved_mm = LineFollow_PlanarMm() - job.move_start;
     if (view != K230_PICK_PIXEL && view != K230_OCCLUDED) {
         brake(now);
@@ -193,6 +226,20 @@ static void observe(uint32_t now, uint32_t elapsed)
     if (new_frame && (!job.have_frame || (uint16_t)(p.sequence - job.seq) != 1)) job.stable = 0;
     job.have_frame = true;
     job.seq = p.sequence;
+
+    /* 第五站转向后进场路程较长。超过常规里程后只允许有完整近窗目标的微调。 */
+    if (fine) {
+        int du = abs(p.du), dv = abs(p.dv);
+        int error = du > dv ? du : dv;
+        if (error > FIFTH_FINE_WINDOW_PX) { vision_failed("MOVE LIMIT"); return; }
+        if (job.fine_progress_mm == 0.0f || (new_frame && (p.inside || error + 2 <= job.fine_error_px))) {
+            job.fine_progress_mm = travel;
+            job.fine_error_px = error;
+        } else if (!p.inside && travel - job.fine_progress_mm >= FIFTH_NO_GAIN_MM) {
+            vision_failed("NO ALIGN GAIN");
+            return;
+        }
+    }
 
     if (p.color && job.color && p.color != job.color) { vision_failed("BLOCK CHANGED"); return; }
     if (p.color) job.color = p.color;
@@ -226,7 +273,6 @@ static void observe(uint32_t now, uint32_t elapsed)
         return;
     }
 
-    job.last_pixel = p;
     if (job.phase == UNCOVER) {
         brake(now);
         job.phase = ALIGN;
@@ -271,6 +317,7 @@ static void observe(uint32_t now, uint32_t elapsed)
     job.status = "CHECK CENTER";
     if (!new_frame || !settled_frame(now, &p)) return;
     if (++job.stable < AUTO_PICK_READY_FRAMES) return;
+    job.center_wait_ms = (int32_t)(now - (job.moves ? job.braked : job.started));
     K230_SetPickMode(K230_PICK_OFF);
     pose(LOWER, pick_base(job.side), PICK_B, PICK_C, OPEN, "PICK LOWER", now);
 }
@@ -284,7 +331,10 @@ void AutoPick_Process(uint32_t elapsed)
             vision_failed(job.lateral_started ? "L/R TIMEOUT" : "ALIGN TIMEOUT");
             return;
         }
-        if (LineFollow_PlanarMm() - job.start_travel > MAX_TRAVEL_MM) { vision_failed("MOVE LIMIT"); return; }
+        if (!job.capture_requested) {
+            job.capture_requested = request_settled_capture();
+            if (!job.capture_requested) return;
+        }
         observe(now, elapsed);
     } else {
         const uint8_t bin_base = job.side == PICK_RIGHT ? BIN1_BASE : BIN2_BASE;
@@ -327,7 +377,7 @@ void AutoPick_Process(uint32_t elapsed)
             pose(SET_HOME, home_base, ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP,
                  home1 ? "SET HOME1" : "SET HOME2", now);
         else {
-            K230_SetPickMode(K230_PICK_OFF);
+            if (K230_InDropMode()) K230_SetPickMode(K230_PICK_OFF);
             job.phase = DONE;
             job.status = home1 ? "HOME1 READY" : "HOME2 READY";
         }

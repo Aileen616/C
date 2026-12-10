@@ -19,12 +19,14 @@ static const WheelPins wheels[MOTOR_WHEEL_COUNT] = {
     {BIN1_2_GPIO_Port, BIN1_2_Pin, BIN2_2_GPIO_Port, BIN2_2_Pin, TIM_CHANNEL_4, &htim8}  /* U8 右后 PC5/PD10，PB1，PC6/PC7 */
 };
 
-enum { RAMP_INTERVAL_MS = 10, RAMP_STEP_PERMILLE = 8, LINE_BRAKE_STEP_PERMILLE = 32, REVERSE_PAUSE_MS = 100 };
+enum { RAMP_INTERVAL_MS = 10, RAMP_STEP_PERMILLE = 8, RETURN_STEP_PERMILLE = 32,
+       LINE_BRAKE_STEP_PERMILLE = 32, REVERSE_PAUSE_MS = 100 };
 static int16_t target[MOTOR_WHEEL_COUNT];
 static int16_t applied[MOTOR_WHEEL_COUNT];
 static int8_t last_sign[MOTOR_WHEEL_COUNT];
 static uint8_t ramp_ms;
 static volatile bool line_braking;
+static volatile uint8_t acceleration_step;
 static uint8_t quiet_ms[MOTOR_WHEEL_COUNT];
 static volatile uint16_t remaining_ms;
 static volatile bool initialized;
@@ -87,7 +89,8 @@ void Motor_Stop(void)
     __set_PRIMASK(irq);
 }
 
-static bool set_duty(const int16_t duty[MOTOR_WHEEL_COUNT], bool wheel_coordinates, bool brake_faster)
+static bool set_duty(const int16_t duty[MOTOR_WHEEL_COUNT], bool wheel_coordinates, bool brake_faster,
+                     uint8_t accel_step)
 {
     if (!initialized || duty == NULL) {
         Motor_Stop();
@@ -108,6 +111,7 @@ static bool set_duty(const int16_t duty[MOTOR_WHEEL_COUNT], bool wheel_coordinat
         target[i] = invert ? -duty[i] : duty[i];
     }
     line_braking = brake_faster;
+    acceleration_step = accel_step;
     remaining_ms = MOTOR_TIMEOUT_MS;
     __set_PRIMASK(irq);
     return true;
@@ -115,17 +119,22 @@ static bool set_duty(const int16_t duty[MOTOR_WHEEL_COUNT], bool wheel_coordinat
 
 bool Motor_SetDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
 {
-    return set_duty(duty, false, false);
+    return set_duty(duty, false, false, RAMP_STEP_PERMILLE);
 }
 
 bool Motor_SetWheelDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
 {
-    return set_duty(duty, true, false);
+    return set_duty(duty, true, false, RAMP_STEP_PERMILLE);
 }
 
 bool Motor_SetLineBrakeDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
 {
-    return set_duty(duty, true, true);
+    return set_duty(duty, true, true, RAMP_STEP_PERMILLE);
+}
+
+bool Motor_SetReturnDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
+{
+    return set_duty(duty, true, true, RETURN_STEP_PERMILLE);
 }
 
 bool Motor_Drive(MotorDirection direction, uint8_t level, uint8_t mask, uint8_t invert)
@@ -226,7 +235,7 @@ void Motor_Tick1ms(void)
         if (step == 0) {
             continue;
         }
-        int max_step = line_braking && step * applied[i] < 0 ? LINE_BRAKE_STEP_PERMILLE : RAMP_STEP_PERMILLE;
+        int max_step = line_braking && step * applied[i] < 0 ? LINE_BRAKE_STEP_PERMILLE : acceleration_step;
         if (step > max_step) {
             step = max_step;
         } else if (step < -max_step) {

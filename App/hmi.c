@@ -42,14 +42,14 @@ static volatile struct {
 } hmi_diag;
 
 static struct {
-    uint8_t tx[320];
+    uint8_t tx[1024];
     uint16_t tx_length, tx_index;
     uint8_t rx[8];
     uint8_t rx_length, payload_length;
     uint8_t pending_buttons;
     uint32_t last_request_ms, expected_sequence;
     HmiReply expected;
-    bool initialized;
+    bool initialized, label_pending;
 } hmi;
 
 static bool append_command(const char *text)
@@ -71,6 +71,37 @@ static bool append_text(const HmiRect *rect,
     int n = snprintf(command, sizeof(command), "xstr %u,%u,%u,%u,0,%u,%u,1,1,1,\"%s\"",
                      rect->x, rect->y, rect->width, rect->height, foreground, background, value);
     return n > 0 && (size_t)n < sizeof(command) && append_command(command);
+}
+
+/* 屏幕字库 Telemetry24 只含西文。直接在原第三键热点内绘制“初始化”，
+ * 冷启动或屏幕重连各绘制一次。坐标相对各自的 18 像素字格。 */
+static bool queue_init_label(void)
+{
+    static const uint8_t strokes[][4] = {
+        /* 初 */
+        {3,1,5,3}, {1,5,7,5}, {7,5,1,12}, {4,9,4,17},
+        {7,9,5,11}, {5,10,8,13}, {9,4,16,4}, {16,4,15,15},
+        {15,15,14,17}, {14,17,11,15}, {12,4,11,11}, {11,11,7,17},
+        /* 始 */
+        {24,1,21,11}, {21,11,27,15}, {20,6,28,6}, {27,6,25,12},
+        {25,12,20,17}, {32,1,28,8}, {28,8,36,7}, {34,4,37,9},
+        {29,11,36,11}, {29,11,29,17}, {36,11,36,17}, {29,16,36,16},
+        /* 化 */
+        {46,1,40,10}, {43,7,43,17}, {48,1,48,15}, {55,4,45,12},
+        {48,15,49,16}, {49,16,55,16}, {55,16,56,13}
+    };
+    bool small = hmi_diag.project_id == HMI_SMALL_PROJECT_ID;
+    unsigned x = small ? 168U : 364U, y = small ? 282U : 230U;
+    char command[64];
+    snprintf(command, sizeof(command), "fill %u,%u,66,26,8617", x - 5, y - 4);
+    if (!append_command(command)) return false;
+    for (unsigned i = 0; i < sizeof(strokes)/sizeof(strokes[0]); ++i) {
+        const uint8_t *s = strokes[i];
+        snprintf(command, sizeof(command), "line %u,%u,%u,%u,55131",
+                 x+s[0], y+s[1], x+s[2], y+s[3]);
+        if (!append_command(command)) return false;
+    }
+    return true;
 }
 
 static bool queue_screen_update(void)
@@ -138,6 +169,7 @@ static void handle_packet(const uint8_t *packet)
             (value == HMI_PROJECT_ID || value == HMI_SMALL_PROJECT_ID)) {
             hmi_diag.project_id = value;
             hmi_diag.online = true;
+            hmi.label_pending = true;
             hmi.expected = REPLY_NONE;
             hmi.last_request_ms = HAL_GetTick() - HMI_UPDATE_MS;
         } else if (hmi.expected == REPLY_SEQUENCE && value == hmi.expected_sequence) {
@@ -220,7 +252,13 @@ void Hmi_Process(void)
     uint32_t interval = hmi_diag.online ? HMI_UPDATE_MS : HMI_PROBE_MS;
     if (hmi.tx_index == hmi.tx_length && hmi.expected == REPLY_NONE && now - hmi.last_request_ms >= interval) {
         hmi.tx_length = hmi.tx_index = 0;
-        bool queued = hmi_diag.online ? queue_screen_update() : append_command("") && append_command("get sys0");
+        bool queued;
+        if (!hmi_diag.online) queued = append_command("") && append_command("get sys0");
+        else if (hmi.label_pending) {
+            hmi.expected_sequence = 0;
+            queued = queue_init_label() && append_command("sys1=0") && append_command("get sys1");
+            if (queued) hmi.label_pending = false;
+        } else queued = queue_screen_update();
         if (queued) {
             hmi.expected = hmi_diag.online ? REPLY_SEQUENCE : REPLY_PROJECT;
         } else {

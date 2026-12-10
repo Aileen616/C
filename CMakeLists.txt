@@ -27,9 +27,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 # Core project settings
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
-option(H7_PICK_DEBUG "从第一站停车点开始的单次抓取测试" OFF)
+option(H7_PICK_DEBUG "显示五站路线和抓取调试信息" OFF)
 option(H7_FIFTH_PICK_DEBUG "从第五停车点启动右转和抓放单测" OFF)
-option(H7_PICK_REPEAT "PickDebug 从手摆第一停车点左移找右三灯，视觉失败后回到示教起点" ON)
+option(H7_PICK_REPEAT "PickDebug 从手摆第一停车点左移找右三灯，视觉失败后回到示教起点" OFF)
 
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)

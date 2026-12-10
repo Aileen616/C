@@ -11,6 +11,7 @@ typedef enum { READY_AT_HOME1, READY_AT_HOME2, STAY_AT_BIN } PickFinish;
 
 /* side 指物块位于车身哪一侧。两侧共用视觉对中、夹取和放框流程。 */
 void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision);
+void AutoPick_PrepareVision(K230PickMode vision);
 /* 由已更新陀螺仪和编码器的底盘控制周期调用。 */
 void AutoPick_Process(uint32_t elapsed_ms);
 void AutoPick_Cancel(void);

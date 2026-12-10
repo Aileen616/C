@@ -43,7 +43,7 @@ rect((8, 262, 231, 262), "#263B4D")
 for index, (label, fill, color) in enumerate((
         ("开始", "#1C514C", "#A6F3DD"),
         ("停止", "#62343C", "#FFE1E1"),
-        ("预留", "#203448", "#A8BFD0"))):
+        ("初始化", "#203448", "#A8BFD0"))):
     x = 8 + 76 * index
     rect((x, 270, x + 71, 311), fill, 7, "#365268")
     text(x + 36, 291, label, 18, color, True, "mm")

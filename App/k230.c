@@ -2,6 +2,7 @@
 #include "usart.h"
 #include <stdbool.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 enum { LINE_SIZE = 64, FRESH_MS = 650 };
@@ -16,6 +17,7 @@ static K230Target latest;
 static K230PickPixel pixel;
 static K230DropPixel drop_pixel;
 static K230PickMode pick_mode;
+static char capture_tag[10];
 static bool saw_report;
 static uint32_t last_report_ms;
 static uint32_t last_request_ms;
@@ -32,8 +34,14 @@ static void send_pick_request(void)
         [K230_PICK_OFF] = '0', [K230_PICK_STANDARD] = '1', [K230_PICK_FIFTH] = '5',
         [K230_PICK_DROP] = '2'
     };
-    uint8_t request[] = {'V', code[pick_mode], '\n'};
-    HAL_UART_Transmit(&huart4, request, sizeof(request), 2);
+    uint8_t request[13] = {'V', code[pick_mode], '\n'};
+    uint16_t size = 3;
+    if (capture_tag[0]) {
+        memcpy(request + size, capture_tag, 9);
+        request[12] = '\n';
+        size = sizeof(request);
+    }
+    HAL_UART_Transmit(&huart4, request, size, 4);
     last_request_ms = HAL_GetTick();
 }
 
@@ -41,12 +49,22 @@ void K230_SetPickMode(K230PickMode mode)
 {
     if (pick_mode == mode) return;
     pick_mode = mode;
+    capture_tag[0] = '\0';
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     pending = false;
     __set_PRIMASK(mask);
     saw_report = false;
     state = K230_NO_TARGET;
+    send_pick_request();
+}
+
+void K230_BeginPickFrames(void)
+{
+    if (!pick_requested()) return;
+    snprintf(capture_tag, sizeof(capture_tag), "T%08lX", (unsigned long)HAL_GetTick());
+    state = K230_NO_TARGET;
+    saw_report = false;
     send_pick_request();
 }
 
@@ -136,6 +154,10 @@ static bool read_number(char **cursor, long min, long max, char delimiter, long 
 static K230State decode(char *payload, uint32_t timestamp)
 {
     if (!valid_crc(payload)) return K230_NO_TARGET; /* N 也在这里使旧目标失效 */
+    if (capture_tag[0]) {
+        if (strncmp(payload, capture_tag, 9) != 0 || payload[9] != ',') return K230_NO_TARGET;
+        payload += 10;
+    }
     if (strcmp(payload, "E1") == 0) return K230_EMPTY;
     if (strncmp(payload, "D1,", 3) == 0) {
         long seq, u, v;
@@ -150,7 +172,7 @@ static K230State decode(char *payload, uint32_t timestamp)
         long seq, color;
         char *p = payload + 3;
         if (!read_number(&p, 0, UINT16_MAX, ',', &seq) ||
-            !read_number(&p, 1, 5, ',', &color) || strlen(p) != 1 ||
+            !read_number(&p, 0, 5, ',', &color) || strlen(p) != 1 ||
             !strchr("FBLR", *p)) return K230_NO_TARGET;
         pixel = (K230PickPixel){.received_ms = timestamp, .sequence = (uint16_t)seq,
                                 .color = (uint8_t)color, .uncover = *p};

@@ -68,6 +68,35 @@ static void exercise(uint32_t project, unsigned width, unsigned height, const ch
     assert(Hmi_IsOnline() && hmi_diag.project_id == project);
     hmi.tx_index = hmi.tx_length;
     Hmi_Process();
+    assert(hmi.expected == REPLY_SEQUENCE && hmi.expected_sequence == 0 && !hmi.label_pending);
+    unsigned label_x = width == 240 ? 163 : 359;
+    unsigned label_y = width == 240 ? 278 : 226;
+    unsigned strokes = 0;
+    for (size_t i = 0; i < hmi.tx_length;) {
+        char command[64];
+        size_t n = 0;
+        while (i < hmi.tx_length && hmi.tx[i] != 0xff) {
+            assert(n + 1 < sizeof(command));
+            command[n++] = (char)hmi.tx[i++];
+        }
+        command[n] = 0;
+        assert(i + 3 <= hmi.tx_length && !memcmp(hmi.tx + i, "\xff\xff\xff", 3));
+        i += 3;
+        unsigned x, y, x2, y2;
+        if (!strncmp(command, "fill ", 5)) {
+            assert(sscanf(command, "fill %u,%u,%u,%u", &x, &y, &x2, &y2) == 4);
+            assert(x == label_x && y == label_y && x2 == 66 && y2 == 26);
+        } else if (sscanf(command, "line %u,%u,%u,%u", &x, &y, &x2, &y2) == 4) {
+            assert(x >= label_x && x < label_x + 66 && x2 >= label_x && x2 < label_x + 66);
+            assert(y >= label_y && y < label_y + 26 && y2 >= label_y && y2 < label_y + 26);
+            ++strokes;
+        }
+    }
+    assert(strokes == 31);
+    response(0);
+    hmi.tx_index = hmi.tx_length;
+    tick += 100;
+    Hmi_Process();
     assert(hmi.expected == REPLY_SEQUENCE && hmi.expected_sequence == 2147483647);
     assert(hmi.tx_length <= sizeof(hmi.tx));
     validate_draws(width, height);
@@ -76,9 +105,9 @@ static void exercise(uint32_t project, unsigned width, unsigned height, const ch
     assert(fwrite(hmi.tx, 1, hmi.tx_length, file) == hmi.tx_length);
     fclose(file);
     response(0xff00ffffU);
-    assert(hmi.expected == REPLY_SEQUENCE && hmi_diag.update_acks == 0);
+    assert(hmi.expected == REPLY_SEQUENCE && hmi_diag.update_acks == 1);
     response(2147483647);
-    assert(hmi_diag.update_acks == 1);
+    assert(hmi_diag.update_acks == 2);
     touch(1, 1);
     assert(Hmi_TakeButton() == HMI_BUTTON_NONE);
     for (unsigned id = 1; id <= 3; ++id) touch(id, 0);
@@ -96,7 +125,7 @@ static void exercise(uint32_t project, unsigned width, unsigned height, const ch
     tick += 250;
     Hmi_Process();
     response(project == HMI_PROJECT_ID ? HMI_SMALL_PROJECT_ID : HMI_PROJECT_ID);
-    assert(Hmi_IsOnline());
+    assert(Hmi_IsOnline() && hmi.label_pending);
     const uint8_t reset[] = {0x88, 0xff, 0xff, 0xff};
     for (unsigned i = 0; i < sizeof(reset); ++i) receive_byte(reset[i]);
     assert(!Hmi_IsOnline());

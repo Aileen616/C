@@ -201,31 +201,9 @@ static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed, int duty_l
     return direction * (int16_t)limit(demand, 0, duty_limit);
 }
 
-static bool drive_body(float forward, float side, uint32_t elapsed, bool tracking, bool line_braking)
+static bool drive_targets(const float target[MOTOR_WHEEL_COUNT], uint32_t elapsed, int duty_limit,
+                          bool (*apply)(const int16_t *))
 {
-    const float wheel_limit_mm_s = tracking ? 350.0f : 150.0f;
-    const int duty_limit = tracking ? MOTOR_MAX_DUTY_PERMILLE : PRECISION_DUTY_LIMIT;
-    /* 航向误差和实测角速度共同决定回正轮速差。 */
-    float error = LineFollow_HeadingErrorDeg();
-    float turn = limit(-4.0f * error - 1.6f * motion.yaw_rate, -60, 60);
-    /* 原地收尾时小角差的轮速可能落在电机起转死区。已经在转则继续由角速度阻尼刹稳。 */
-    if (forward == 0 && side == 0 && fabsf(error) > 1.0f &&
-        fabsf(motion.yaw_rate) < 1.0f && fabsf(turn) < 16.0f)
-        turn = copysignf(16.0f, -error);
-    /* 轮速接近上限时，先等比缩小纵向和横向速度，保留回正所需的轮速差。 */
-    float translation = fabsf(forward) + fabsf(side);
-    float available = wheel_limit_mm_s - fabsf(turn);
-    if (translation > available) {
-        float scale = available / translation;
-        forward *= scale;
-        side *= scale;
-    }
-    const float target[MOTOR_WHEEL_COUNT] = {
-        [MOTOR_FRONT_LEFT]  = forward - side - turn,
-        [MOTOR_REAR_LEFT]   = forward + side - turn,
-        [MOTOR_FRONT_RIGHT] = forward + side + turn,
-        [MOTOR_REAR_RIGHT]  = forward - side + turn
-    };
     int16_t duty[MOTOR_WHEEL_COUNT];
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
         if (target[i] > -25.0f && target[i] < 25.0f) motion.still_ms[i] = 0;
@@ -237,11 +215,53 @@ static bool drive_body(float forward, float side, uint32_t elapsed, bool trackin
         }
         duty[i] = wheel_duty(i, target[i], elapsed, duty_limit);
     }
-    bool ok = line_braking ? Motor_SetLineBrakeDuty(duty) : Motor_SetWheelDuty(duty);
+    bool ok = apply(duty);
 #ifdef H7_FIFTH_PICK_DEBUG
     record_wheels(target, !ok, -1);
 #endif
     return ok;
+}
+
+static bool drive_wheels(float forward, float side, float turn, uint32_t elapsed, int duty_limit,
+                         bool (*apply)(const int16_t *))
+{
+    const float target[MOTOR_WHEEL_COUNT] = {
+        [MOTOR_FRONT_LEFT]  = forward - side - turn,
+        [MOTOR_REAR_LEFT]   = forward + side - turn,
+        [MOTOR_FRONT_RIGHT] = forward + side + turn,
+        [MOTOR_REAR_RIGHT]  = forward - side + turn
+    };
+    return drive_targets(target, elapsed, duty_limit, apply);
+}
+
+static bool drive_body(float forward, float side, uint32_t elapsed, bool tracking, bool line_braking)
+{
+    const float wheel_limit_mm_s = tracking ? 350.0f : 150.0f;
+    const int duty_limit = tracking ? MOTOR_MAX_DUTY_PERMILLE : PRECISION_DUTY_LIMIT;
+    float error = LineFollow_HeadingErrorDeg();
+    float turn = limit(-4.0f * error - 1.6f * motion.yaw_rate, -60, 60);
+    if (forward == 0 && side == 0 && fabsf(error) > 1.0f &&
+        fabsf(motion.yaw_rate) < 1.0f && fabsf(turn) < 16.0f)
+        turn = copysignf(16.0f, -error);
+    /* 轮速接近上限时，先等比缩小纵向和横向速度，保留回正所需的轮速差。 */
+    float translation = fabsf(forward) + fabsf(side);
+    float available = wheel_limit_mm_s - fabsf(turn);
+    if (translation > available) {
+        float scale = available / translation;
+        forward *= scale;
+        side *= scale;
+    }
+    return drive_wheels(forward, side, turn, elapsed, duty_limit, line_braking ? Motor_SetLineBrakeDuty : Motor_SetWheelDuty);
+}
+
+bool LineFollow_TurnInPlace(uint32_t elapsed)
+{
+    float error = LineFollow_HeadingErrorDeg();
+    /* 第五站大角度转向加快，两侧反向等速。角速度阻尼让接近终点时提前减速。 */
+    float turn = limit(-4.0f * error - 1.6f * motion.yaw_rate, -160.0f, 160.0f);
+    if (fabsf(error) > 3.0f && fabsf(motion.yaw_rate) < 2.0f && fabsf(turn) < 26.0f)
+        turn = copysignf(26.0f, -error);
+    return drive_wheels(0, 0, turn, elapsed, 300, Motor_SetLineBrakeDuty);
 }
 
 bool LineFollow_DriveMap(float forward, float left, uint32_t elapsed)
@@ -250,6 +270,29 @@ bool LineFollow_DriveMap(float forward, float left, uint32_t elapsed)
     float heading = LineFollow_HeadingErrorDeg() * 0.017453293f;
     return drive_body(forward*cosf(heading) + left*sinf(heading),
                       left*cosf(heading) - forward*sinf(heading), elapsed, false, false);
+}
+
+bool LineFollow_CenterOnLine(float left, uint32_t elapsed)
+{
+    /* 直接沿探头排列的车体横轴收中；小角度航向修正不引入前向目标。 */
+    float turn = limit(-4.0f * LineFollow_HeadingErrorDeg() - 1.6f * motion.yaw_rate, -60, 60);
+    motion.tracking_side_speed = 0;
+    return drive_wheels(0, limit(left, -150, 150), turn, elapsed, MOTOR_MAX_DUTY_PERMILLE, Motor_SetReturnDuty);
+}
+
+bool LineFollow_DiagonalToLine(float left, uint32_t elapsed)
+{
+    /* 与遥控的左前、右前轮组一致；航向修正仅作用于正在驱动的两轮。 */
+    float wheel_speed = 2.0f * fabsf(left);
+    float trim_limit = fminf(60.0f, 0.4f * wheel_speed);
+    float trim = limit(-4.0f * LineFollow_HeadingErrorDeg() - 1.6f * motion.yaw_rate,
+                       -trim_limit, trim_limit);
+    wheel_speed = fminf(wheel_speed, 350.0f - fabsf(trim));
+    float target[MOTOR_WHEEL_COUNT] = {0};
+    target[left > 0 ? MOTOR_REAR_LEFT : MOTOR_FRONT_LEFT] = wheel_speed - trim;
+    target[left > 0 ? MOTOR_FRONT_RIGHT : MOTOR_REAR_RIGHT] = wheel_speed + trim;
+    motion.tracking_side_speed = 0;
+    return drive_targets(target, elapsed, MOTOR_MAX_DUTY_PERMILLE, Motor_SetReturnDuty);
 }
 
 bool LineFollow_Drive(float forward, float offset, bool track_narrow_line, uint32_t elapsed)
