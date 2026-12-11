@@ -6,7 +6,6 @@ from ybUtils.YbKey import YbKey
 
 
 APP_DIR = "/sdcard/H7PICK"
-MODEL = APP_DIR + "/drop_zone.kmodel"
 STATUS = APP_DIR + "/DROPBOOT.TXT"
 
 
@@ -21,8 +20,8 @@ def boot_status(message):
             pass
 
 
-def camera_ready(center):
-    boot_status("DROP_ZONE_READY LCD 640x480 FIRST_CENTER %s" % (center,))
+def camera_ready():
+    boot_status("DROP_ZONE_READY LCD 640x480")
 
 
 def main():
@@ -37,9 +36,8 @@ def main():
     boot_status("DROP_ZONE_STARTING")
     try:
         sys.path.insert(0, APP_DIR)
-        from drop_zone_preview import run
-        run(model_path=MODEL, display_mode="lcd", label="drop_zone", center_only=True,
-            on_ready=camera_ready, report_interval=0)
+        from pick_drop_vision import run
+        run(preview="lcd", idle_drop_preview=True, on_ready=camera_ready)
     except Exception as error:
         boot_status("DROP_ZONE_ERROR %s" % error)
         raise

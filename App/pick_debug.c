@@ -13,6 +13,8 @@ void PickDebug_ReadScreen(PickDebugScreen *screen)
     K230DropPixel drop;
     bool dropping = K230_InDropMode();
     bool drop_visible = dropping && K230_GetDropObservation(&drop);
+    K230DropGuide guide;
+    bool partial = dropping && !drop_visible && K230_GetDropGuide(&guide);
     const char *camera = "STANDBY";
     bool fresh = observing && K230_HasRecentPickReport(AUTO_PICK_FRESH_MS);
     bool aligned = (AutoPick_Active() || !StationRoute_Active()) && AutoPick_LastAlignment(&pixel.du, &pixel.dv);
@@ -23,7 +25,10 @@ void PickDebug_ReadScreen(PickDebugScreen *screen)
         else if (view == K230_PICK_PIXEL && pixel.color < sizeof(colors)/sizeof(colors[0])) camera = colors[pixel.color];
         else if (view == K230_OCCLUDED) camera = pixel.color ? "PARTIAL" : "MULTIPLE";
         else camera = "NO BLOCK";
-    } else if (dropping) camera = drop_visible ? "DROP FRAME" : "WAIT FRAME";
+    } else if (drop_visible) camera = "DROP FRAME";
+    else if (partial && guide.image_edge) camera = "PARTIAL FRAME";
+    else if (partial) camera = guide.clipped ? "FRAME CLIPPED" : "FRAME OCCLUDED";
+    else if (dropping) camera = "WAIT FRAME";
 #ifdef H7_FIFTH_PICK_DEBUG
     snprintf(screen->clock, sizeof(screen->clock), "STATION 5 TEST");
 #else
@@ -35,7 +40,17 @@ void PickDebug_ReadScreen(PickDebugScreen *screen)
         snprintf(screen->offset, sizeof(screen->offset), "U %+d   V %+d px", (int)pixel.du, (int)pixel.dv);
     else if (drop_visible)
         snprintf(screen->offset, sizeof(screen->offset), "DROP U %u V %u", (unsigned)drop.u, (unsigned)drop.v);
-    else if (aligned)
+    else if (partial && guide.image_edge) {
+        const char *edge = guide.image_edge == 'T' ? "TOP" : guide.image_edge == 'B' ? "BOTTOM" :
+                           guide.image_edge == 'L' ? "LEFT" : "RIGHT";
+        snprintf(screen->offset, sizeof(screen->offset), "MISSING %s", edge);
+    } else if (partial) {
+        const char *direction = guide.direction == 'R' ? "RIGHT" : guide.direction == 'L' ? "LEFT" :
+                                guide.direction == 'F' ? "FORWARD" : "BACK";
+        snprintf(screen->offset, sizeof(screen->offset), "%s %s  %u%%", guide.clipped ? "MOVE" : "TRY",
+                 direction, (unsigned)guide.visible_percent);
+    }
+    else if (aligned && !dropping)
         snprintf(screen->offset, sizeof(screen->offset), "LAST U %+d  V %+d px", (int)pixel.du, (int)pixel.dv);
     else
         snprintf(screen->offset, sizeof(screen->offset), "U --   V -- px");

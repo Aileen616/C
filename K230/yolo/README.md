@@ -2,7 +2,7 @@
 
 使用电脑微调 YOLOv8n，训练一个 `block_top` 类。模型输出真实方块顶面的位置，K230 使用 AI2D 预处理和 KPU 推理。第五站去掉白纸后的空标记、红色放置框以及红底与方块同框，是评估能否用于自动抓取的重点。模型权重按 `.pt → .onnx → .kmodel` 转换。[亚博 K230 自训练教程](https://admin.yahboom.com/study/K230) · [嘉楠 CanMV v1.4 YOLOv8n 检测例程](https://www.kendryte.com/k230_canmv/zh/v1.4/example/ai/yolov8n_detection.html) · [嘉楠 CanMV 模型转换指南](https://www.kendryte.com/k230_canmv/zh/v1.4/ai_dev_doc.html)
 
-## 抓放流程的双模型切换
+## 抓放流程与终点红框引导
 
 H7 使用 `PickDebug` 预设。按屏幕“初始化”使机械臂回 HOME1，并保持小车静止完成陀螺仪零偏采样。将循迹探头对准起点窄黑线，显示 READY 后按“开始”即发车，到第一条停车横线抓取，随后继续完成五站。下表列出 K230 上电运行需要的工程文件。先放入 `H7PICK` 中的依赖，再写入开机入口。
 
@@ -12,19 +12,35 @@ H7 使用 `PickDebug` 预设。按屏幕“初始化”使机械臂回 HOME1，�
 | `yolo/pick_drop_vision.py` | `/sdcard/H7PICK/pick_drop_vision.py` |
 | `yolo/models/block_top_st5.kmodel` | `/sdcard/H7PICK/block_top_st5.kmodel` |
 | `yolo/models/drop_zone.kmodel` | `/sdcard/H7PICK/drop_zone.kmodel` |
+| `yolo/models/drop_visibility.kmodel` | `/sdcard/H7PICK/drop_visibility.kmodel` |
 | `main.py` | `/sdcard/main.py` |
 
 `models/block_top_st5.kmodel` 是六色取块模型，沿用车载文件名。粉、红、黄、绿、蓝、橙六种物块共用一个顶面类别。取块参考点、搜索范围和串口编码由 `h7_pick_preview.py` 提供，推理由 `pick_drop_vision.py` 调用 KPU 完成。
 
-[车载上电入口](../main.py) 从 `/sdcard/H7PICK/pick_drop_vision.py` 启动，先预览取块模型和原橙色窗口。橙框沿用取块标定的 `(317, 399)` 和横纵各 `±14 px`。H7 请求停车对准后，K230 只在视野里有单个完整取块目标时发送顶面中心相对橙框的偏差。H7 保留停车后连续 5 帧入框的判定。
+K230 上电先预览 HOME1 红框，方便手摆终点测试。v2.3 停在终点并持续发送 `V2` 时，相机重启后也可在 LCD 查看方向，串口仍只回传完整中心或 `N`。H7 第一次发取块指令后切到物块模型和橙色对准窗口，停止取块时恢复原取块预览。
 
-| H7 指令 | K230 状态 | 视觉报告 |
+| H7 指令 | 工作阶段 | 视觉报告 |
 | --- | --- | --- |
-| `V0` 或续约超时 | 默认取块预览 | 屏幕预览 |
-| `V1` / `V5` | 普通站或第五站取块对准 | `P1` 物块像素偏差，`N` 无有效目标 |
-| `V2` | 存放区识别 | `D1` 红框绝对像素中心，`N` 无有效目标 |
+| `V0` 或续约超时 | 本地预览 | 无位置报告 |
+| `V1` / `V5` | 普通站或第五站取块 | `P1` 物块偏差，`O2` 遮挡提示 |
+| `V2` | 前四站抬升后的放置过程 | `D1` 完整红框中心 |
+| `V4` | 第五块对准后，下臂、夹取和放块期间 | `D1` 完整中心，`D3,序号,T/B/L/R` 图像缺边，`N` 等待 |
+| `V3` | 第五站放好物块并回到 HOME1 | `D1` 完整红框中心，`D2` 半框移车提示，`N` 等待 |
 
-H7 在闭爪并完成稳定抬升后发 `V2`。存放区坐标走独立的 `D1`，供屏幕和 H7 抓取调试界面查看。底盘和舵机继续使用原有放置动作。前几站放置并回到观察姿态后恢复默认取块预览，第五站放置后保持存放区识别，下一次抓取请求重新进入取块模式。取块与存放区两个模型按需加载，共用一个摄像头和 LCD 会话。
+第五块连续五帧对准后，H7 在下臂前发 `V4`，K230 随即加载终点模型，持续上报完整中心或画面缺边。夹爪夹稳后，底盘左转 90°，同时机械臂抬升、转到 85° 放块并回 HOME1。HOME1 到位并稳定后即发 `V3`，同一个红框模型继续工作，半框提示切换到车体方向。左转停稳且机械臂完成后，路线结束。
+
+`drop_visibility.kmodel` 包含完整、缺上边、缺下边、缺左边、缺右边五类。检测框覆盖可见部分，程序在预测区域附近检查红带，再用连续三帧确认。完整框显示 `FULL (u, v)`。半框显示 `MOVE`（出画）或 `TRY`（画面内遮挡），并显示按 HOME1 投影高宽比估算的可见比例。此比例用于比较同一视角下的变化。
+
+| HOME1 缺失的图像边 | 车身方向 |
+| --- | --- |
+| 上 | 右移 RIGHT |
+| 下 | 左移 LEFT |
+| 左 | 前进 FORWARD |
+| 右 | 后退 BACK |
+
+`D2,序号,方向,C或O,百分比*CRC` 中，方向为 `F/B/L/R`，`C` 表示出画，`O` 表示试探遮挡。同一遮挡边的估算可见比例从峰值下降超过 12 个百分点时，提示反向试探。完整中心沿用 `D1,序号,u,v*CRC`。同时缺多条边或证据不足时会等待新画面。
+
+复训入口为 `train_drop_visibility.py`。在已有采集及 v2.3 权重的工程根目录运行 `python K230/yolo/train_drop_visibility.py build/k230-yolo`。完整框实拍 A 组生成训练变体，B 组生成验证变体；裁边和遮挡合成时保留约 44% 至 90% 的目标。当前 HOME1 实拍另作测试。模型以 320×320 微调 36 轮，再通过 `compile_kmodel.py` 和 nncase 2.9.0 量化。仅有一条无端点的孤立红线时，方向仍可能无法判断。
 
 ## 第五站实拍部署
 
@@ -42,7 +58,7 @@ H7 在闭爪并完成稳定抬升后发 `V2`。存放区坐标走独立的 `D1`�
 
 配套产物位于 `build/k230-yolo/runs/drop-zone-320/`，包括 `center-preview.png`、`center-validation.csv` 和 `weights/drop_zone.kmodel`。量化模型通过电脑端 K230 模拟器运行，偏转视角的示例中心为 `(323.5, 222.4)`。K230 实际加载同一模型后，完整红框实拍样图的中心为 `(313, 232)`，置信度 `0.979`。
 
-[drop_zone_boot.py](drop_zone_boot.py) 是存放区红框单测入口，使用取块程序里的 `PICK_U/PICK_V` 和 `WINDOW_U/WINDOW_V` 画固定橙框。完整红框出现时显示绿色中心十字和坐标。原第五站单测模型与工厂按键入口继续保留。
+[drop_zone_boot.py](drop_zone_boot.py) 可在 HOME1 单独运行相同的终点识别与 LCD 提示，按键仍可进入工厂界面。
 
 ## 现有录像试训
 

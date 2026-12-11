@@ -16,6 +16,7 @@ static K230State state;
 static K230Target latest;
 static K230PickPixel pixel;
 static K230DropPixel drop_pixel;
+static K230DropGuide drop_guide;
 static K230PickMode pick_mode;
 static char capture_tag[10];
 static bool saw_report;
@@ -32,7 +33,7 @@ static void send_pick_request(void)
     /* 周期续约，K230 中途复位也能恢复；关闭命令丢失时相机会自行到期。 */
     static const uint8_t code[] = {
         [K230_PICK_OFF] = '0', [K230_PICK_STANDARD] = '1', [K230_PICK_FIFTH] = '5',
-        [K230_PICK_DROP] = '2'
+        [K230_PICK_DROP] = '2', [K230_DROP_HOME1] = '3', [K230_DROP_SCAN] = '4'
     };
     uint8_t request[13] = {'V', code[pick_mode], '\n'};
     uint16_t size = 3;
@@ -159,10 +160,31 @@ static K230State decode(char *payload, uint32_t timestamp)
         payload += 10;
     }
     if (strcmp(payload, "E1") == 0) return K230_EMPTY;
+    if (strncmp(payload, "D3,", 3) == 0) {
+        long seq;
+        char *p = payload + 3;
+        if (pick_mode != K230_DROP_SCAN || !read_number(&p, 0, UINT16_MAX, ',', &seq) ||
+            strlen(p) != 1 || !strchr("TBLR", *p)) return K230_NO_TARGET;
+        drop_guide = (K230DropGuide){.image_edge = *p};
+        return K230_DROP_PARTIAL;
+    }
+    if (strncmp(payload, "D2,", 3) == 0) {
+        long seq, percent;
+        char *p = payload + 3;
+        if (pick_mode != K230_DROP_HOME1 || !read_number(&p, 0, UINT16_MAX, ',', &seq) ||
+            strlen(p) < 5 || !strchr("FBLR", p[0]) || p[1] != ',' ||
+            !strchr("CO", p[2]) || p[3] != ',') return K230_NO_TARGET;
+        char direction = p[0];
+        bool clipped = p[2] == 'C';
+        p += 4;
+        if (!read_number(&p, 1, 99, '\0', &percent)) return K230_NO_TARGET;
+        drop_guide = (K230DropGuide){.direction = direction, .clipped = clipped, .visible_percent = (uint8_t)percent};
+        return K230_DROP_PARTIAL;
+    }
     if (strncmp(payload, "D1,", 3) == 0) {
         long seq, u, v;
         char *p = payload + 3;
-        if (pick_mode != K230_PICK_DROP || !read_number(&p, 0, UINT16_MAX, ',', &seq) ||
+        if (!K230_InDropMode() || !read_number(&p, 0, UINT16_MAX, ',', &seq) ||
             !read_number(&p, 0, 639, ',', &u) || !read_number(&p, 0, 479, '\0', &v))
             return K230_NO_TARGET;
         drop_pixel = (K230DropPixel){(uint16_t)u, (uint16_t)v};
@@ -239,7 +261,10 @@ bool K230_HasRecentPickReport(uint32_t max_age_ms)
     return pick_requested() && saw_report && HAL_GetTick() - last_report_ms <= max_age_ms;
 }
 
-bool K230_InDropMode(void) { return pick_mode == K230_PICK_DROP; }
+bool K230_InDropMode(void)
+{
+    return pick_mode == K230_PICK_DROP || pick_mode == K230_DROP_SCAN || pick_mode == K230_DROP_HOME1;
+}
 
 K230State K230_GetLatest(K230Target *out)
 {
@@ -261,5 +286,13 @@ bool K230_GetDropObservation(K230DropPixel *out)
     K230_Process();
     if (!K230_InDropMode() || state != K230_DROP_PIXEL) return false;
     *out = drop_pixel;
+    return true;
+}
+
+bool K230_GetDropGuide(K230DropGuide *out)
+{
+    K230_Process();
+    if (!K230_InDropMode() || state != K230_DROP_PARTIAL) return false;
+    *out = drop_guide;
     return true;
 }

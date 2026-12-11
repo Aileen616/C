@@ -1,4 +1,4 @@
-"""车载上电入口。默认取块预览，由 H7 切换到存放区识别。"""
+"""车载上电入口。首次取块请求前可在 HOME1 静态预览红框。"""
 import sys
 import time
 from ybUtils.YbKey import YbKey

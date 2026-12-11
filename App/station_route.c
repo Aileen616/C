@@ -17,7 +17,8 @@ typedef enum {
     SETTLE_THREE, PICK_GYRO_ZERO, PLACE_CROSS,
     REPEAT_RETURN = 28, REPEAT_READY, /* 27 是旧固件放框后停车的遥测编号。 */
     REPEAT_CHECK_START, ARM_HOME, HOME_TIMEOUT, OPEN_FIRST, WAIT_FIFTH_ARM, WAIT_PICK_POSE,
-    FIFTH_TURN, FIFTH_PICK, TURN_TIMEOUT, BRAKE_CONFIRM, INIT_HOME1, INIT_GYRO, CENTER_RETURN_LINE
+    FIFTH_TURN, FIFTH_PICK, TURN_TIMEOUT, BRAKE_CONFIRM, INIT_HOME1, INIT_GYRO, CENTER_RETURN_LINE,
+    FIFTH_TURN_LEFT
 } RouteState;
 
 typedef enum { FROM_ORIGIN, FROM_GRIP_POSITION, FROM_REPEAT_POSITION, FROM_FIFTH_CROSS,
@@ -52,11 +53,13 @@ static const float cross_advance_mm = 6.0f;
 /* 站距预测只负责限速；下面是首次带载复测的制动参数。 */
 static const float station_pitch_mm = 470.0f, approach_margin_mm = 25.0f;
 static const float brake_decel_mm_s2 = 450.0f, brake_delay_s = 0.050f, entry_mm_s = 42.0f;
-/* 从窄线起点手摆发车：按较早的弯道、横线位置限速，停车仍由循迹探头触发。 */
-static const float first_bend_entry_mm = 110.0f, first_bend_outer_mm_s = 95.0f;
+/* 起点到第一条横线较短；确认首弯后用实测的剩余距离修正停车点预测。 */
 static const float first_station_mm = 330.0f;
-/* 三次实车记录从确认首弯到横线为 203~208 mm，预留余量后取 190 mm。 */
-static const float first_bend_to_station_mm = 190.0f;
+static const float first_bend_entry_mm = 110.0f, first_bend_outer_mm_s = 95.0f;
+/* 只在首弯以后的最后约 85 mm 使用后续站的进站速度曲线。 */
+static const float first_approach_mm = 85.0f;
+/* 三次实车记录为 203~208 mm；制动余量由各站共用的 approach_margin_mm 提供。 */
+static const float first_bend_to_station_mm = 205.0f;
 static const float straight_base_mm_s = 210.0f;
 static const float curve_base_mm_s = 155.0f;
 static const float fifth_turn_tolerance_deg = 3.0f;
@@ -77,7 +80,7 @@ static struct {
     uint32_t tick_ms, segment_ms, last_line_ms, settle_ms, home2_ms, line_seq, gyro_seq;
     unsigned samples, wide_frames, bend_frames, stations_seen, clear_frames;
     float bias_sum, bias, line_offset, cross_start_mm, last_marker_mm, segment_travel_mm;
-    float first_stop_estimate_mm;
+    float first_bend_mm;
 } route = { .target = STATION_FIFTH };
 
 /* 最近一次停车的编码器记录。位置均用同一纵向里程坐标。 */
@@ -116,7 +119,7 @@ bool StationRoute_Active(void)
     return (route.state >= CALIBRATING && route.state <= SETTLING) || route.state == BRAKE_CONFIRM ||
            route.state == PICK_GYRO_ZERO || route.state == ARM_HOME || route.state == WAIT_FIFTH_ARM ||
            route.state == INIT_HOME1 || route.state == INIT_GYRO ||
-           route.state == FIFTH_TURN || route.state == FIFTH_PICK ||
+           route.state == FIFTH_TURN || route.state == FIFTH_PICK || route.state == FIFTH_TURN_LEFT ||
            off_route() || AutoPick_Active();
 }
 
@@ -150,7 +153,7 @@ const char *StationRoute_Status(void)
         [FIFTH_TURN]="TURN RIGHT 90", [TURN_TIMEOUT]="TURN TIMEOUT", [BRAKE_CONFIRM]="CHECK CROSS",
         [REPEAT_RETURN]="RETURN START", [REPEAT_READY]="BACK AT START", [REPEAT_CHECK_START]="WAIT START MASK",
         [ARM_HOME]="ARM HOME", [HOME_TIMEOUT]="HOME TIMEOUT", [OPEN_FIRST]="OPEN FIRST",
-        [INIT_HOME1]="INIT HOME1", [INIT_GYRO]="INIT GYRO"
+        [INIT_HOME1]="INIT HOME1", [INIT_GYRO]="INIT GYRO", [FIFTH_TURN_LEFT]="TURN LEFT 90"
     };
     if (route.state == AT_TARGET)
         return route.target == STATION_SECOND ? "STOP 2" : "STOP 5";
@@ -228,6 +231,7 @@ static void launch_route(uint32_t now, LineReading line);
 static void initialize_screen_run(void)
 {
     if (StationRoute_Active() || Motor_IsActive()) return;
+    K230_SetPickMode(K230_PICK_OFF);
     route.screen_prepared = false;
     route.screen_controlled = true;
     route.tick_ms = route.segment_ms = HAL_GetTick();
@@ -267,6 +271,7 @@ static void start_run(StationTarget target, bool screen_controlled, StartPositio
         return;
     }
     bool resume = !screen_controlled && position == FROM_REPEAT_POSITION && route.state == REPEAT_READY;
+    K230_SetPickMode(K230_PICK_OFF);
     route.screen_prepared = false;
     route.start_position = position;
     route.screen_controlled = screen_controlled;
@@ -281,7 +286,7 @@ static void start_run(StationTarget target, bool screen_controlled, StartPositio
     route.stations_seen = route.clear_frames = 0;
     route.marker = trial ? ON_MARKER : MARKER_ARMED;
     route.last_marker_mm = route.segment_travel_mm = 0;
-    route.first_stop_estimate_mm = first_station_mm;
+    route.first_bend_mm = 0;
     route.samples = route.wide_frames = route.bend_frames = 0;
     park.braking = park.stopped = false;
     route.bias_sum = route.line_offset = 0;
@@ -336,7 +341,7 @@ static void check_repeat_start(uint32_t now)
 static void start_fifth_pick(void)
 {
     route.state = FIFTH_PICK;
-    AutoPick_Start(PICK_LEFT, STAY_AT_BIN, K230_PICK_FIFTH);
+    AutoPick_Start(PICK_LEFT, FINAL_DROP_HOME1, K230_PICK_FIFTH);
 }
 
 static bool next_marker_is_stop(void)
@@ -353,18 +358,21 @@ static float station_speed_limit(float since_marker, float speed)
 {
     if (!next_marker_is_stop()) return INFINITY;
     float projected_mm = since_marker + approach_margin_mm + speed * brake_delay_s;
-    if (route.start_position == FROM_ORIGIN && route.stations_seen == 0) {
-        /* 探头居中可提速，偏到外侧 1.5 路时回到已验证的弯速。 */
-        float centered_fraction = fmaxf(0, 1.0f - fabsf(route.line_offset) / 1.5f);
-        float center_speed = route.state == CURVE ? 220.0f : 190.0f;
-        float bend_speed = first_bend_outer_mm_s + centered_fraction * (center_speed - first_bend_outer_mm_s);
-        float bend_cap = approach_cap(first_bend_entry_mm - projected_mm, bend_speed);
-        /* 即使横线比预估更早出现，也先降到可在横线宽度内制动的速度。 */
-        float early_cap = approach_cap(first_station_mm - projected_mm, 82.0f);
-        float stop_cap = approach_cap(route.first_stop_estimate_mm - projected_mm, entry_mm_s);
-        return fminf(bend_cap, fminf(early_cap, stop_cap));
-    }
-    return approach_cap(station_pitch_mm - projected_mm, entry_mm_s);
+    if (route.start_position != FROM_ORIGIN || route.stations_seen != 0)
+        return approach_cap(station_pitch_mm - projected_mm, entry_mm_s);
+
+    float stop_mm = fmaxf(first_station_mm, route.first_bend_mm + first_bend_to_station_mm);
+    if (route.state == CURVE && stop_mm - since_marker <= first_approach_mm)
+        return approach_cap(stop_mm - projected_mm, entry_mm_s);
+
+    /* 起点直线和首弯沿用 v2.3 的三项限速及原来的保守停车距离。 */
+    float centered = fmaxf(0, 1.0f - fabsf(route.line_offset) / 1.5f);
+    float center_speed = route.state == CURVE ? 220.0f : 190.0f;
+    float bend_speed = first_bend_outer_mm_s + centered * (center_speed - first_bend_outer_mm_s);
+    float bend_cap = approach_cap(first_bend_entry_mm - projected_mm, bend_speed);
+    float early_cap = approach_cap(first_station_mm - projected_mm, 82.0f);
+    float old_stop_mm = fmaxf(first_station_mm, route.first_bend_mm + 190.0f);
+    return fminf(bend_cap, fminf(early_cap, approach_cap(old_stop_mm - projected_mm, entry_mm_s)));
 }
 
 static void launch_route(uint32_t now, LineReading line)
@@ -828,7 +836,7 @@ static void observe_line(LineReading line, uint32_t now)
                 route.state = CURVE;
                 if (route.start_position == FROM_ORIGIN && route.stations_seen == 0 &&
                     since_marker >= 120.0f && since_marker <= 205.0f)
-                    route.first_stop_estimate_mm = fmaxf(first_station_mm, since_marker + first_bend_to_station_mm);
+                    route.first_bend_mm = since_marker;
             }
         } else {
             route.bend_frames = 0;
@@ -838,14 +846,16 @@ static void observe_line(LineReading line, uint32_t now)
 
 static void turn_at_fifth(uint32_t now, uint32_t elapsed, float yaw_rate)
 {
-    AutoPick_PrepareVision(K230_PICK_FIFTH);
-    float error = LineFollow_HeadingErrorDeg(); /* 从 +90° 逐渐减至零。 */
+    bool left = route.state == FIFTH_TURN_LEFT;
+    if (!left) AutoPick_PrepareVision(K230_PICK_FIFTH);
+    /* 沿转向取正，使左右转共用越界和停稳判据。 */
+    float error = LineFollow_HeadingErrorDeg() * (left ? -1.0f : 1.0f);
     if (route.state == WAIT_FIFTH_ARM && fabsf(error) > fifth_turn_tolerance_deg) {
         if (fabsf(error) > 12.0f) { finish(HEADING_ERROR); return; }
         route.segment_ms = now;
         route.state = FIFTH_TURN;
     }
-    if (route.state == FIFTH_TURN && now - route.segment_ms >= TURN_TIMEOUT_MS) { finish(TURN_TIMEOUT); return; }
+    if (route.state != WAIT_FIFTH_ARM && now - route.segment_ms >= TURN_TIMEOUT_MS) { finish(TURN_TIMEOUT); return; }
     if (error > 102.0f || error < -12.0f) { finish(HEADING_ERROR); return; }
     if (fabsf(error) > fifth_turn_tolerance_deg) {
         route.settle_ms = now;
@@ -859,6 +869,10 @@ static void turn_at_fifth(uint32_t now, uint32_t elapsed, float yaw_rate)
     }
     if (fabsf(yaw_rate) > 3.0f) route.settle_ms = now;
     if (now - route.settle_ms < SETTLE_MS || !LineFollow_WheelsStill(SETTLE_MS)) return;
+    if (left) {
+        route.state = FIFTH_PICK;
+        return;
+    }
     if (AutoPick_Placing()) {
         route.state = WAIT_FIFTH_ARM;
         return;
@@ -886,6 +900,9 @@ void StationRoute_Process(void)
     }
     StationTarget usb_target = route.usb_request;
     route.usb_request = 0;
+    /* 手动点动底盘后仍可看下一帧；调离 HOME1 后停止给出该姿态的移车方向。 */
+    if (route.state == AT_TARGET && K230_InDropMode() && !ArmServo_AtHome())
+        K230_SetPickMode(K230_PICK_OFF);
     if (route.screen_prepared && (!ArmServo_AtHome() || Motor_IsActive() || !Hmi_IsOnline()))
         route.screen_prepared = false;
     if (stop || (StationRoute_Active() && route.screen_controlled && !Hmi_IsOnline())) {
@@ -922,7 +939,7 @@ void StationRoute_Process(void)
     ImuGyroSample gyro;
     bool need_line = route.state != INIT_GYRO && route.state != WAIT_PICK_POSE && route.state != STATION_PICK &&
                      route.state != RIGHT_PICK && route.state != WAIT_FIFTH_ARM &&
-                     route.state != FIFTH_TURN && route.state != FIFTH_PICK &&
+                     route.state != FIFTH_TURN && route.state != FIFTH_PICK && route.state != FIFTH_TURN_LEFT &&
                      route.state != REPEAT_RETURN && route.state != REPEAT_READY && route.state != REPEAT_CHECK_START &&
                      !((route.state == PICK_GYRO_ZERO || route.state == ARM_HOME) && (route.start_position == FROM_GRIP_POSITION ||
                                                         route.start_position == FROM_REPEAT_POSITION));
@@ -953,16 +970,27 @@ void StationRoute_Process(void)
         calibrate(now, &gyro, line);
         return;
     }
-    bool turning = route.state == FIFTH_TURN || route.state == WAIT_FIFTH_ARM;
+    bool turning = route.state == FIFTH_TURN || route.state == WAIT_FIFTH_ARM || route.state == FIFTH_TURN_LEFT;
     float yaw = LineFollow_HeadingErrorDeg();
     if (!turning && fabsf(yaw) > 12.0f) {
         finish(HEADING_ERROR);
         return;
     }
     if (route.state == RIGHT_PICK || route.state == FIFTH_PICK) {
+        bool was_placing = AutoPick_Placing();
         AutoPick_Process(elapsed);
-        if (route.state == FIFTH_PICK && !AutoPick_Active())
-            finish(AutoPick_Completed() ? AT_TARGET : PICK_FAILED);
+        if (route.state == FIFTH_PICK) {
+            /* 闭爪稳定转入抬升的这一个周期启动底盘。转完回到此处只等机械臂收尾。 */
+            if (!was_placing && AutoPick_Placing()) {
+                LineFollow_BeginRelativeTurn(90.0f);
+                route.segment_ms = route.settle_ms = now;
+                route.state = FIFTH_TURN_LEFT;
+            } else if (AutoPick_Completed()) {
+                /* 左转和机械臂均已完成，继续续约已经在运行的红框识别。 */
+                Motor_Stop();
+                route.state = AT_TARGET;
+            } else if (!AutoPick_Active()) finish(PICK_FAILED);
+        }
         return;
     }
     /* 夹紧后的机械臂每周期推进一次，返回、找线、循迹和停车均可同时执行。 */

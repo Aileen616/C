@@ -88,7 +88,7 @@ static void fail(const char *reason)
 void AutoPick_Cancel(void)
 {
     if (AutoPick_Active()) fail("PICK STOP");
-    else if (!K230_InDropMode()) K230_SetPickMode(K230_PICK_OFF);
+    else K230_SetPickMode(K230_PICK_OFF);
 }
 
 static void vision_failed(const char *reason)
@@ -318,7 +318,7 @@ static void observe(uint32_t now, uint32_t elapsed)
     if (!new_frame || !settled_frame(now, &p)) return;
     if (++job.stable < AUTO_PICK_READY_FRAMES) return;
     job.center_wait_ms = (int32_t)(now - (job.moves ? job.braked : job.started));
-    K230_SetPickMode(K230_PICK_OFF);
+    K230_SetPickMode(job.finish == FINAL_DROP_HOME1 ? K230_DROP_SCAN : K230_PICK_OFF);
     pose(LOWER, pick_base(job.side), PICK_B, PICK_C, OPEN, "PICK LOWER", now);
 }
 
@@ -338,7 +338,7 @@ void AutoPick_Process(uint32_t elapsed)
         observe(now, elapsed);
     } else {
         const uint8_t bin_base = job.side == PICK_RIGHT ? BIN1_BASE : BIN2_BASE;
-        const bool home1 = job.finish == READY_AT_HOME1;
+        const bool home1 = job.finish != READY_AT_HOME2;
         const uint8_t home_base = home1 ? ARM_HOME_BASE : ARM_HOME2_BASE;
         uint32_t hold_ms = SERVO_SETTLE_MS;
         bool at_pose;
@@ -349,6 +349,8 @@ void AutoPick_Process(uint32_t elapsed)
             if (opening) job.status = at_pose ? "BIN OPEN HOLD" : "BIN RELEASE";
             else if (at_pose) job.status = job.side == PICK_RIGHT ? "BIN HOLD 96" : "BIN HOLD 85";
             else job.status = "TURN TO BIN";
+        } else if (job.phase == SET_HOME) {
+            at_pose = ArmServo_AtPose(home_base, ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP);
         } else {
             at_pose = ArmServo_AtTarget();
         }
@@ -362,24 +364,20 @@ void AutoPick_Process(uint32_t elapsed)
         if (job.phase == LOWER) pose(CLOSE, pick_base(job.side), PICK_B, PICK_C, CLOSED, "PICK CLOSE", now);
         else if (job.phase == CLOSE) pose(LIFT, pick_base(job.side), CARRY_B, CARRY_C, CLOSED, "PICK LIFT", now);
         else if (job.phase == LIFT) {
-            /* 夹爪已闭合并完成稳定抬升。底盘和放置姿态仍由原状态机控制。 */
             pose(TURN_TO_BIN, bin_base, CARRY_B, CARRY_C, CLOSED, "TURN TO BIN", now);
-            if (job.phase == TURN_TO_BIN) K230_SetPickMode(K230_PICK_DROP);
-        }
-        else if (job.phase == TURN_TO_BIN) pose(RELEASE, bin_base, CARRY_B, CARRY_C, OPEN, "BIN RELEASE", now);
-        else if (job.phase == RELEASE && job.finish == STAY_AT_BIN) {
-            job.phase = DONE;
-            job.status = "BIN OPEN DONE";
-        } else if (job.phase == RELEASE)
+            if (job.phase == TURN_TO_BIN && job.finish != FINAL_DROP_HOME1) K230_SetPickMode(K230_PICK_DROP);
+        } else if (job.phase == TURN_TO_BIN) pose(RELEASE, bin_base, CARRY_B, CARRY_C, OPEN, "BIN RELEASE", now);
+        else if (job.phase == RELEASE)
             pose(TURN_TO_HOME, home_base, CARRY_B, CARRY_C, OPEN,
                  home1 ? "TURN TO HOME1" : "TURN TO HOME2", now);
         else if (job.phase == TURN_TO_HOME)
             pose(SET_HOME, home_base, ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP,
                  home1 ? "SET HOME1" : "SET HOME2", now);
         else {
-            if (K230_InDropMode()) K230_SetPickMode(K230_PICK_OFF);
             job.phase = DONE;
             job.status = home1 ? "HOME1 READY" : "HOME2 READY";
+            if (job.finish == FINAL_DROP_HOME1) K230_SetPickMode(K230_DROP_HOME1);
+            else if (K230_InDropMode()) K230_SetPickMode(K230_PICK_OFF);
         }
     }
 }
