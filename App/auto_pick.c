@@ -18,10 +18,13 @@ enum {
     FIFTH_FINE_WINDOW_PX = 32, FIFTH_FINE_EXTRA_MM = 60, FIFTH_NO_GAIN_MM = 18,
     ALIGN_TIMEOUT_MS = 25000, SERVO_SETTLE_MS = 350,
     BIN_SETTLE_MS = 300, BIN_OPEN_HOLD_MS = 300,
-    ARM_TRAVEL_TIMEOUT_MS = 8000 - SERVO_SETTLE_MS
+    ARM_TRAVEL_TIMEOUT_MS = 8000 - SERVO_SETTLE_MS,
+    /* 存放区的横向窗口与 K230 屏幕两条标线一致。取块阶段仍用原限制。 */
+    FRAME_CENTER_U = 320, FRAME_WINDOW_PX = 10, FRAME_GOAL = 78, FRAME_TOLERANCE = 2,
+    FRAME_TIMEOUT_MS = 50000, FRAME_TRAVEL_MM = 600, FRAME_HOLD_MM = 3
 };
 typedef enum { IDLE, ALIGN, UNCOVER, LOWER, CLOSE, LIFT, TURN_TO_BIN, RELEASE,
-               TURN_TO_HOME, SET_HOME, DONE, FAILED } Phase;
+               TURN_TO_HOME, SET_HOME, FRAME_ALIGN, FRAME_ARM, DONE, FAILED } Phase;
 typedef enum { FORE_AFT, LEFT_RIGHT } AlignAxis;
 typedef struct {
     Phase phase;
@@ -44,17 +47,21 @@ typedef struct {
     int fine_error_px;
     RoutePosition segment_start, uncover_start;
     K230PickPixel last_pixel;
+    bool frame_job;
+    unsigned frame_step;
+    K230DropAlignment frame;
 } PickJob;
 static PickJob job;
 
-bool AutoPick_Active(void) { return job.phase >= ALIGN && job.phase <= SET_HOME; }
+bool AutoPick_Active(void) { return job.phase >= ALIGN && job.phase <= FRAME_ARM; }
+bool AutoPick_AligningFrame(void) { return job.phase == FRAME_ALIGN; }
 bool AutoPick_Placing(void) { return job.phase >= LIFT && job.phase <= SET_HOME; }
 bool AutoPick_Completed(void) { return job.phase == DONE; }
 bool AutoPick_Observing(void) { return job.phase == ALIGN || job.phase == UNCOVER; }
 unsigned AutoPick_StableFrames(void) { return job.stable; }
 bool AutoPick_LastAlignment(int16_t *du, int16_t *dv)
 {
-    if (job.phase < LOWER || job.phase > DONE) return false;
+    if (job.frame_job || job.phase < LOWER || job.phase > DONE) return false;
     *du = job.last_pixel.du;
     *dv = job.last_pixel.dv;
     return true;
@@ -65,6 +72,11 @@ bool AutoPick_CanReturn(void) { return job.phase == FAILED && job.retryable; }
 int AutoPick_FormatTrace(char *out, unsigned size, uint32_t now)
 {
     if (!job.status) return 0;
+    if (job.frame_job)
+        return snprintf(out, size, "H7D1,%lu,%s,%u,%c,%u,%u,%u,%u\n",
+            (unsigned long)now, job.status, (unsigned)job.frame.sequence,
+            job.frame.edge ? job.frame.edge : '-', (unsigned)job.frame.u,
+            (unsigned)job.frame.visible_percent, job.stable, job.frame_step);
     /* 保留 H7V1 字段。像素闭环没有预设毫米目标，仅遮挡前移报告定长目标。 */
     int goal = job.phase == UNCOVER ? 10 * UNCOVER_STEP_MM : 0;
     if (job.phase != IDLE && job.started && (now / 20U) % 10U == 0U)
@@ -149,6 +161,7 @@ static void brake(uint32_t now)
     job.moving = false;
     job.braked = now;
     job.stable = 0;
+    if (job.phase == FRAME_ALIGN) job.capture_requested = false;
 }
 
 static bool settled_frame(uint32_t now, const K230PickPixel *p)
@@ -322,10 +335,146 @@ static void observe(uint32_t now, uint32_t elapsed)
     pose(LOWER, pick_base(job.side), PICK_B, PICK_C, OPEN, "PICK LOWER", now);
 }
 
+/* 抓整框与抓物块的夹紧角不同。先抬肩、再转台，带载下放完成后单独松爪。 */
+typedef struct {
+    uint8_t a, b, c, d;
+    uint16_t hold_ms;
+    const char *status;
+} FramePose;
+static const FramePose frame_path[] = {
+    {180, CARRY_B, CARRY_C,  0, 350, "FRAME CLEAR"},
+    { 92, CARRY_B, CARRY_C,  0, 350, "FRAME TURN 92"},
+    { 92,      90,      36,  0, 350, "FRAME LOWER"},
+    { 92,      90,      36, 80, 500, "FRAME GRIP"},
+    { 92,      70,      36, 80, 500, "FRAME LIFT"},
+    {180,      70,      36, 80, 500, "FRAME TURN 180"},
+    {180,     135,      86, 80, 500, "FRAME SET DOWN"},
+    {180,     135,      86,  0, 350, "FRAME RELEASE"}
+};
+
+void AutoPick_StartFramePlacement(void)
+{
+    if (!AutoPick_Completed() || job.finish != FINAL_DROP_HOME1 || !ArmServo_AtHome()) {
+        fail("CHECK HOME1");
+        return;
+    }
+    Motor_Stop();
+    uint32_t now = HAL_GetTick();
+    job = (PickJob){.phase = FRAME_ALIGN, .frame_job = true, .status = "WAIT FRAME",
+                    .started = now, .braked = now, .start_travel = LineFollow_PlanarMm()};
+    K230_SetPickMode(K230_DROP_ALIGN);
+}
+
+static void next_frame_pose(uint32_t now)
+{
+    const FramePose *p = &frame_path[job.frame_step++];
+    pose(FRAME_ARM, p->a, p->b, p->c, p->d, p->status, now);
+}
+
+static void process_frame_arm(uint32_t now)
+{
+    const FramePose *p = &frame_path[job.frame_step - 1];
+    /* 带载转台会使车轮轻微晃动。锁定后监测实际偏移，避免单个编码器跳数中断夹持。 */
+    RoutePosition here = LineFollow_Position();
+    float dx = here.forward - job.segment_start.forward, dy = here.left - job.segment_start.left;
+    if (Motor_IsActive() || dx*dx + dy*dy > FRAME_HOLD_MM * FRAME_HOLD_MM) {
+        fail("FRAME MOVED");
+        return;
+    }
+    if (now - job.since > (uint32_t)ARM_TRAVEL_TIMEOUT_MS + p->hold_ms) { fail("ARM TIMEOUT"); return; }
+    if (!ArmServo_AtPose(p->a, p->b, p->c, p->d)) {
+        job.settling = false;
+        return;
+    }
+    if (!job.settling) { job.settled = now; job.settling = true; }
+    if (now - job.settled < p->hold_ms) return;
+    if (job.frame_step < sizeof(frame_path) / sizeof(frame_path[0])) next_frame_pose(now);
+    else {
+        job.phase = DONE;
+        job.status = "FRAME PLACED";
+    }
+}
+
+/* HOME1 图像左对应车前，图像下对应车左。先找回完整宽度并前后对中。
+ * 下沿出画太多时往左找回，太少时继续右移，目标为 78% 而非完整框。 */
+static void align_frame(uint32_t now, uint32_t elapsed)
+{
+    if (!ArmServo_AtHome()) { fail("CHECK HOME1"); return; }
+    if (now - job.started >= FRAME_TIMEOUT_MS) { fail("FRAME TIMEOUT"); return; }
+    if (LineFollow_PlanarMm() - job.start_travel >= FRAME_TRAVEL_MM) { fail("FRAME LIMIT"); return; }
+    if (!job.capture_requested) {
+        if (now - job.braked < BRAKE_MS || !request_settled_capture()) return;
+        job.capture_requested = true;
+        job.have_frame = false;
+        job.status = "WAIT FRAME";
+        return;
+    }
+    K230DropAlignment p;
+    if (!K230_GetDropAlignment(&p) || now - p.received_ms > FRAME_FRESH_MS) {
+        brake(now);
+        job.stable = 0;
+        job.have_frame = false;
+        job.status = "WAIT FRAME";
+        return;
+    }
+    bool fresh = !job.have_frame || p.sequence != job.frame.sequence;
+    if (fresh && (!job.have_frame || (uint16_t)(p.sequence - job.frame.sequence) != 1 ||
+                  p.received_ms - job.frame.received_ms > FRAME_FRESH_MS))
+        job.stable = 0;
+    job.have_frame = true;
+    job.frame = p;
+    int du = (int)p.u - FRAME_CENTER_U;
+    int error = (int)p.visible_percent - FRAME_GOAL;
+    float forward = 0, left = 0;
+    bool fine = false;
+    if (p.edge == 'L' || p.edge == 'R') {
+        forward = p.edge == 'L' ? 55 : -55;
+    } else if (p.edge == 'S') {
+        left = 50;
+    } else if (abs(du) > FRAME_WINDOW_PX) {
+        forward = fmaxf(-75, fminf(75, pixel_speed(du, FORE_AFT)));
+        fine = abs(du) <= FRAME_WINDOW_PX + 10;
+    } else if (p.edge == 'T' || p.edge == 'F') {
+        left = -60;
+    } else if (p.edge == 'B' && abs(error) > FRAME_TOLERANCE) {
+        float speed = fminf(70, fmaxf(40, 3.0f * abs(error)));
+        left = error > 0 ? -speed : speed;
+        fine = abs(error) <= 6;
+    } else if (p.edge == 'B') {
+        job.status = "CHECK FRAME";
+        if (job.moving) { brake(now); return; }
+        if (Motor_IsActive() || !LineFollow_WheelsStill(BRAKE_MS)) {
+            job.stable = 0;
+            job.capture_requested = false;
+            return;
+        }
+        if (!fresh || ++job.stable < FRAME_READY_FRAMES) return;
+        Motor_Stop();
+        job.segment_start = LineFollow_Position();
+        K230_ShowDropStatus("FRAME LOCKED");
+        next_frame_pose(now);
+        return;
+    } else {
+        fail("FRAME DATA");
+        return;
+    }
+    job.stable = 0;
+    job.status = forward > 0 ? "FRAME FORWARD" : forward < 0 ? "FRAME BACK" :
+                 left > 0 ? "FRAME LEFT" : "FRAME RIGHT";
+    /* 近窗停止连续滑行，每次小步后用停稳后的新采图标记复核。 */
+    if (job.moving && fine && LineFollow_PlanarMm() - job.move_start >= 2.0f) {
+        brake(now);
+        return;
+    }
+    drive(forward, left, now, elapsed);
+}
+
 void AutoPick_Process(uint32_t elapsed)
 {
     uint32_t now = HAL_GetTick();
     if (!AutoPick_Active()) return;
+    if (job.phase == FRAME_ALIGN) { align_frame(now, elapsed); return; }
+    if (job.phase == FRAME_ARM) { process_frame_arm(now); return; }
     if (job.phase == ALIGN || job.phase == UNCOVER) {
         if (now - job.align_since > ALIGN_TIMEOUT_MS) {
             vision_failed(job.lateral_started ? "L/R TIMEOUT" : "ALIGN TIMEOUT");

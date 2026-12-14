@@ -11,6 +11,9 @@ typedef enum { READY_AT_HOME1, READY_AT_HOME2, FINAL_DROP_HOME1 } PickFinish;
 
 /* side 指物块位于车身哪一侧。两侧共用视觉对中、夹取和放框流程。 */
 void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision);
+/* 第五块已放入车载物框，左转完成且回到 HOME1 后才调用。 */
+void AutoPick_StartFramePlacement(void);
+bool AutoPick_AligningFrame(void);
 void AutoPick_PrepareVision(K230PickMode vision);
 /* 由已更新陀螺仪和编码器的底盘控制周期调用。 */
 void AutoPick_Process(uint32_t elapsed_ms);
@@ -27,6 +30,8 @@ unsigned AutoPick_StableFrames(void);
 bool AutoPick_LastAlignment(int16_t *du, int16_t *dv);
 #define AUTO_PICK_READY_FRAMES 5U
 #define AUTO_PICK_FRESH_MS 450U
+#define FRAME_READY_FRAMES 3U
+#define FRAME_FRESH_MS 320U
 const char *AutoPick_Status(void);
 /* 只有视觉搜索失败且机械臂仍在观察姿态时才允许底盘自动回位。 */
 bool AutoPick_CanReturn(void);

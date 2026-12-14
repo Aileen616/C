@@ -17,6 +17,7 @@ static K230Target latest;
 static K230PickPixel pixel;
 static K230DropPixel drop_pixel;
 static K230DropGuide drop_guide;
+static K230DropAlignment drop_alignment;
 static K230PickMode pick_mode;
 static char capture_tag[10];
 static bool saw_report;
@@ -33,7 +34,8 @@ static void send_pick_request(void)
     /* 周期续约，K230 中途复位也能恢复；关闭命令丢失时相机会自行到期。 */
     static const uint8_t code[] = {
         [K230_PICK_OFF] = '0', [K230_PICK_STANDARD] = '1', [K230_PICK_FIFTH] = '5',
-        [K230_PICK_DROP] = '2', [K230_DROP_HOME1] = '3', [K230_DROP_SCAN] = '4'
+        [K230_PICK_DROP] = '2', [K230_DROP_HOME1] = '3', [K230_DROP_SCAN] = '4',
+        [K230_DROP_ALIGN] = '6'
     };
     uint8_t request[13] = {'V', code[pick_mode], '\n'};
     uint16_t size = 3;
@@ -60,9 +62,18 @@ void K230_SetPickMode(K230PickMode mode)
     send_pick_request();
 }
 
+void K230_ShowDropStatus(const char *message)
+{
+    K230_SetPickMode(K230_PICK_OFF);
+    /* V0 加一行只供相机显示的文本。旧相机会忽略第二行。 */
+    uint8_t tx[28];
+    int n = snprintf((char *)tx, sizeof(tx), "V0\nS%.20s\n", message);
+    if (n > 0 && (unsigned)n < sizeof(tx)) HAL_UART_Transmit(&huart4, tx, (uint16_t)n, 4);
+}
+
 void K230_BeginPickFrames(void)
 {
-    if (!pick_requested()) return;
+    if (!pick_requested() && pick_mode != K230_DROP_ALIGN) return;
     snprintf(capture_tag, sizeof(capture_tag), "T%08lX", (unsigned long)HAL_GetTick());
     state = K230_NO_TARGET;
     saw_report = false;
@@ -158,6 +169,19 @@ static K230State decode(char *payload, uint32_t timestamp)
     if (capture_tag[0]) {
         if (strncmp(payload, capture_tag, 9) != 0 || payload[9] != ',') return K230_NO_TARGET;
         payload += 10;
+    }
+    if (pick_mode == K230_DROP_ALIGN) {
+        long seq, u, percent;
+        if (!capture_tag[0] || strncmp(payload, "D4,", 3) != 0) return K230_NO_TARGET;
+        char *p = payload + 3;
+        if (!read_number(&p, 0, UINT16_MAX, ',', &seq) ||
+            !*p || !strchr("FTBLRS", *p) || p[1] != ',') return K230_NO_TARGET;
+        char edge = *p;
+        p += 2;
+        if (!read_number(&p, 0, 639, ',', &u) || !read_number(&p, 1, 100, '\0', &percent) ||
+            (edge == 'F') != (percent == 100) || (edge == 'S' && percent >= 36)) return K230_NO_TARGET;
+        drop_alignment = (K230DropAlignment){timestamp, (uint16_t)seq, (uint16_t)u, edge, (uint8_t)percent};
+        return K230_DROP_GEOMETRY;
     }
     if (strcmp(payload, "E1") == 0) return K230_EMPTY;
     if (strncmp(payload, "D3,", 3) == 0) {
@@ -263,7 +287,8 @@ bool K230_HasRecentPickReport(uint32_t max_age_ms)
 
 bool K230_InDropMode(void)
 {
-    return pick_mode == K230_PICK_DROP || pick_mode == K230_DROP_SCAN || pick_mode == K230_DROP_HOME1;
+    return pick_mode == K230_PICK_DROP || pick_mode == K230_DROP_SCAN ||
+           pick_mode == K230_DROP_HOME1 || pick_mode == K230_DROP_ALIGN;
 }
 
 K230State K230_GetLatest(K230Target *out)
@@ -294,5 +319,13 @@ bool K230_GetDropGuide(K230DropGuide *out)
     K230_Process();
     if (!K230_InDropMode() || state != K230_DROP_PARTIAL) return false;
     *out = drop_guide;
+    return true;
+}
+
+bool K230_GetDropAlignment(K230DropAlignment *out)
+{
+    K230_Process();
+    if (pick_mode != K230_DROP_ALIGN || state != K230_DROP_GEOMETRY) return false;
+    *out = drop_alignment;
     return true;
 }

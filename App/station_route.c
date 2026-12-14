@@ -18,7 +18,7 @@ typedef enum {
     REPEAT_RETURN = 28, REPEAT_READY, /* 27 是旧固件放框后停车的遥测编号。 */
     REPEAT_CHECK_START, ARM_HOME, HOME_TIMEOUT, OPEN_FIRST, WAIT_FIFTH_ARM, WAIT_PICK_POSE,
     FIFTH_TURN, FIFTH_PICK, TURN_TIMEOUT, BRAKE_CONFIRM, INIT_HOME1, INIT_GYRO, CENTER_RETURN_LINE,
-    FIFTH_TURN_LEFT
+    FIFTH_TURN_LEFT, PLACE_FRAME
 } RouteState;
 
 typedef enum { FROM_ORIGIN, FROM_GRIP_POSITION, FROM_REPEAT_POSITION, FROM_FIFTH_CROSS,
@@ -120,7 +120,7 @@ bool StationRoute_Active(void)
            route.state == PICK_GYRO_ZERO || route.state == ARM_HOME || route.state == WAIT_FIFTH_ARM ||
            route.state == INIT_HOME1 || route.state == INIT_GYRO ||
            route.state == FIFTH_TURN || route.state == FIFTH_PICK || route.state == FIFTH_TURN_LEFT ||
-           off_route() || AutoPick_Active();
+           route.state == PLACE_FRAME || off_route() || AutoPick_Active();
 }
 
 unsigned StationRoute_StateId(void)
@@ -134,7 +134,8 @@ bool StationRoute_Grabbing(void) { return AutoPick_Active(); }
 
 const char *StationRoute_Status(void)
 {
-    if (route.state == RIGHT_PICK || route.state == STATION_PICK || route.state == FIFTH_PICK || route.state == PICK_FAILED)
+    if (route.state == RIGHT_PICK || route.state == STATION_PICK || route.state == FIFTH_PICK ||
+        route.state == PLACE_FRAME || route.state == PICK_FAILED)
         return AutoPick_Status();
     if (route.state == CHECK_RETURN && detour.return_fault) return detour.return_fault;
     if (route.state == CENTER_RETURN_LINE) return "CENTER LINE";
@@ -156,7 +157,7 @@ const char *StationRoute_Status(void)
         [INIT_HOME1]="INIT HOME1", [INIT_GYRO]="INIT GYRO", [FIFTH_TURN_LEFT]="TURN LEFT 90"
     };
     if (route.state == AT_TARGET)
-        return route.target == STATION_SECOND ? "STOP 2" : "STOP 5";
+        return route.target == STATION_SECOND ? "STOP 2" : "FRAME PLACED";
     if (route.target == STATION_SECOND && (route.state == STRAIGHT || route.state == CURVE) &&
         route.marker == ON_MARKER)
         return route.stations_seen == 0 ? "LEAVE START" : "PASS 1";
@@ -182,12 +183,14 @@ const char *StationRoute_Status(void)
 
 static void finish(RouteState state)
 {
+    bool placing_frame = route.state == PLACE_FRAME;
     if (route.start_position == FROM_FIFTH_CROSS && (route.state == FIFTH_TURN || route.state == WAIT_FIFTH_ARM))
         ArmServo_Hold();
     if (route.state == ARM_HOME || route.state == INIT_HOME1) ArmServo_Hold();
     AutoPick_Cancel();
     Motor_Stop();
     route.state = state;
+    if (placing_frame) K230_ShowDropStatus(StationRoute_Status());
 }
 
 void StationRoute_Cancel(void)
@@ -539,6 +542,8 @@ static void process_station_stop(uint32_t now, LineReading line, bool fresh)
 /* 遥测 H7P1 使用毫米，依次为偏离停车点的前向、左向位移以及累计平移行程。 */
 int StationRoute_FormatPickTravel(char *out, unsigned size)
 {
+    /* 终点改用 H7D1，避免第四站的旧偏移占用同一遥测缓冲区。 */
+    if (route.state == PLACE_FRAME) return 0;
     uint32_t now = HAL_GetTick();
     if (route.state == CHECK_RETURN && detour.return_fault && now - detour.fault_report_ms >= 200U) {
         detour.fault_report_ms = now;
@@ -574,7 +579,7 @@ static void detour_brake(void)
 
 static void seek_three(uint32_t now, uint8_t black_mask, bool fresh, uint32_t elapsed)
 {
-    if (detour.travel > 240.0f || now - detour.phase_ms > 10000U) {
+    if (detour.travel > 480.0f || now - detour.phase_ms > 20000U) {
         finish(RUN_LIMIT);
         return;
     }
@@ -598,10 +603,10 @@ static void seek_three(uint32_t now, uint8_t black_mask, bool fresh, uint32_t el
             bool target_end = (black_mask & mask) == mask;
             bool past = (black_mask & ~mask) == 0;
             if ((target_end && lights == 4) || (black_mask && past)) detour.trimmed = true;
-            float left = 38.0f;
-            if (detour.trimmed) left = past ? -22.0f : 28.0f;
-            else if (target_end && lights >= 6) left = 60.0f;
-            else if (target_end && lights == 5) left = 46.0f;
+            float left = 57.0f;
+            if (detour.trimmed) left = past ? -33.0f : 42.0f;
+            else if (target_end && lights >= 6) left = 90.0f;
+            else if (target_end && lights == 5) left = 69.0f;
             detour_drive(correction, seek_sign * left, elapsed);
         }
         return;
@@ -900,9 +905,6 @@ void StationRoute_Process(void)
     }
     StationTarget usb_target = route.usb_request;
     route.usb_request = 0;
-    /* 手动点动底盘后仍可看下一帧；调离 HOME1 后停止给出该姿态的移车方向。 */
-    if (route.state == AT_TARGET && K230_InDropMode() && !ArmServo_AtHome())
-        K230_SetPickMode(K230_PICK_OFF);
     if (route.screen_prepared && (!ArmServo_AtHome() || Motor_IsActive() || !Hmi_IsOnline()))
         route.screen_prepared = false;
     if (stop || (StationRoute_Active() && route.screen_controlled && !Hmi_IsOnline())) {
@@ -940,6 +942,7 @@ void StationRoute_Process(void)
     bool need_line = route.state != INIT_GYRO && route.state != WAIT_PICK_POSE && route.state != STATION_PICK &&
                      route.state != RIGHT_PICK && route.state != WAIT_FIFTH_ARM &&
                      route.state != FIFTH_TURN && route.state != FIFTH_PICK && route.state != FIFTH_TURN_LEFT &&
+                     route.state != PLACE_FRAME &&
                      route.state != REPEAT_RETURN && route.state != REPEAT_READY && route.state != REPEAT_CHECK_START &&
                      !((route.state == PICK_GYRO_ZERO || route.state == ARM_HOME) && (route.start_position == FROM_GRIP_POSITION ||
                                                         route.start_position == FROM_REPEAT_POSITION));
@@ -976,6 +979,12 @@ void StationRoute_Process(void)
         finish(HEADING_ERROR);
         return;
     }
+    if (route.state == PLACE_FRAME) {
+        AutoPick_Process(elapsed);
+        if (AutoPick_Completed()) finish(AT_TARGET);
+        else if (!AutoPick_Active()) finish(PICK_FAILED);
+        return;
+    }
     if (route.state == RIGHT_PICK || route.state == FIFTH_PICK) {
         bool was_placing = AutoPick_Placing();
         AutoPick_Process(elapsed);
@@ -986,9 +995,10 @@ void StationRoute_Process(void)
                 route.segment_ms = route.settle_ms = now;
                 route.state = FIFTH_TURN_LEFT;
             } else if (AutoPick_Completed()) {
-                /* 左转和机械臂均已完成，继续续约已经在运行的红框识别。 */
-                Motor_Stop();
-                route.state = AT_TARGET;
+                /* 预识别已在运行。转向停稳且 HOME1 到位后才允许几何对准。 */
+                route.state = PLACE_FRAME;
+                AutoPick_StartFramePlacement();
+                if (!AutoPick_Active()) finish(PICK_FAILED);
             } else if (!AutoPick_Active()) finish(PICK_FAILED);
         }
         return;
