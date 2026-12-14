@@ -5,6 +5,8 @@
 
 enum {
     MIN_US = 500, MAX_US = 2500, TRIM_LIMIT_US = 12, PWM_FRAME_MS = 20,
+    BASE_PEAK_DEG_PER_SEC = 270, BASE_MIN_MOVE_FRAMES = 3,
+    FRAME_BASE_PEAK_DEG_PER_SEC = 180, FRAME_BASE_MIN_MOVE_FRAMES = 4,
     PEAK_DEG_PER_SEC = 150, MIN_MOVE_FRAMES = 5,
     CLEAR_SHOULDER = 130, CLEAR_ELBOW = 115,
     /* 无舵机角度反馈。以下为到达指令角之后的等待时间，需在实车带载时核对。 */
@@ -34,15 +36,29 @@ static unsigned frame, move_frames;
 static uint32_t frame_ms, settled_since;
 static bool ready, settling, base_on, base_referenced, grip_on;
 
+static float angle_pulse_us(float degrees)
+{
+    return MIN_US + degrees * (MAX_US - MIN_US) / 180.0f;
+}
+
+/* 旧版手机指令和升级交接角也要落在当前云台行程内。 */
+static uint8_t base_command(uint8_t degrees)
+{
+    if (degrees < ARM_HOME2_BASE) return ARM_HOME2_BASE;
+    return degrees > ARM_HOME_BASE ? ARM_HOME_BASE : degrees;
+}
+
 static void write_pose(void)
 {
     for (unsigned i = 0; i < ARM_AXIS_COUNT; ++i) {
         uint32_t pulse_us = 0;
         if ((i != ARM_BASE || base_on) && (i != ARM_GRIPPER || grip_on)) {
-            float pulse = MIN_US + angle[i] * (MAX_US - MIN_US) / 180.0f;
+            float pulse = angle_pulse_us(angle[i]);
+            float min_pulse = i == ARM_BASE ? angle_pulse_us(ARM_HOME2_BASE) : MIN_US;
+            float max_pulse = i == ARM_BASE ? angle_pulse_us(ARM_HOME_BASE) : MAX_US;
             if (i == ARM_BASE) pulse += trim;
-            if (pulse < MIN_US) pulse = MIN_US;
-            if (pulse > MAX_US) pulse = MAX_US;
+            if (pulse < min_pulse) pulse = min_pulse;
+            if (pulse > max_pulse) pulse = max_pulse;
             pulse_us = (uint32_t)pulse;
         }
         __HAL_TIM_SET_COMPARE(output[i].timer, output[i].channel, pulse_us);
@@ -72,20 +88,26 @@ static bool homing(void)
 }
 
 /* 五次曲线 s(u)=10u³−15u⁴+6u⁵，速度峰值为平均速度的 1.875 倍。 */
-static void plan_move(void)
+static void plan_move(bool carrying_frame)
 {
     memcpy(start, angle, sizeof(start));
     start_trim = trim;
-    float longest = 0.0f;
+    /* 按各轴限速分别算帧数，多轴联动时共用最长时间，保持同步到位。 */
+    move_frames = 0;
     for (unsigned i = 0; i < ARM_AXIS_COUNT; ++i) {
         float delta = target[i] - start[i];
         if (i == ARM_BASE) delta += (target_trim - start_trim) * 180.0f / (MAX_US - MIN_US);
-        longest = fmaxf(longest, fabsf(delta));
+        unsigned peak = PEAK_DEG_PER_SEC, minimum = MIN_MOVE_FRAMES;
+        if (i == ARM_BASE) {
+            peak = carrying_frame ? FRAME_BASE_PEAK_DEG_PER_SEC : BASE_PEAK_DEG_PER_SEC;
+            minimum = carrying_frame ? FRAME_BASE_MIN_MOVE_FRAMES : BASE_MIN_MOVE_FRAMES;
+        }
+        unsigned frames = (unsigned)ceilf(1.875f * fabsf(delta) * 1000.0f / (peak * PWM_FRAME_MS));
+        if (frames && frames < minimum) frames = minimum;
+        if (frames > move_frames) move_frames = frames;
     }
     frame = 0;
     frame_ms = HAL_GetTick();
-    move_frames = (unsigned)ceilf(1.875f * longest * 1000.0f / (PEAK_DEG_PER_SEC * PWM_FRAME_MS));
-    if (move_frames && move_frames < MIN_MOVE_FRAMES) move_frames = MIN_MOVE_FRAMES;
     if (!move_frames) {
         memcpy(angle, target, sizeof(angle));
         trim = target_trim;
@@ -131,7 +153,8 @@ void ArmServo_RestoreReference(const uint8_t pose[ARM_AXIS_COUNT], int8_t base_t
     if (state != ARM_OFF || base_trim < -TRIM_LIMIT_US || base_trim > TRIM_LIMIT_US) return;
     for (unsigned i = 0; i < ARM_AXIS_COUNT; ++i)
         if (pose[i] > 180) return;
-    for (unsigned i = 0; i < ARM_AXIS_COUNT; ++i) target[i] = angle[i] = pose[i];
+    for (unsigned i = 0; i < ARM_AXIS_COUNT; ++i)
+        target[i] = angle[i] = i == ARM_BASE ? base_command(pose[i]) : pose[i];
     target_trim = trim = base_trim;
     base_referenced = true;
 }
@@ -157,29 +180,51 @@ static void start_home(uint8_t base)
     target[ARM_ELBOW] = CLEAR_ELBOW;
     state = ARM_CLEARANCE;
     settling = false;
-    plan_move();
+    plan_move(false);
     write_pose();
 }
 
 void ArmServo_Home(void) { start_home(ARM_HOME_BASE); }
 void ArmServo_Home2(void) { start_home(ARM_HOME2_BASE); }
 
-bool ArmServo_SetPose(uint8_t a, uint8_t b, uint8_t c, uint8_t d, int8_t base_trim_us)
+static bool set_pose(uint8_t a, uint8_t b, uint8_t c, uint8_t d, int8_t base_trim_us,
+                     bool carrying_frame, uint16_t move_ms)
 {
-    const uint8_t next[ARM_AXIS_COUNT] = {a, b, c, d};
+    uint8_t next[ARM_AXIS_COUNT] = {a, b, c, d};
     if (state != ARM_MANUAL || base_trim_us < -TRIM_LIMIT_US || base_trim_us > TRIM_LIMIT_US)
         return false;
     for (unsigned i = 0; i < ARM_AXIS_COUNT; ++i) {
         if (next[i] > 180) return false;
     }
+    next[ARM_BASE] = base_command(a);
     bool changed = target_trim != base_trim_us;
     for (unsigned i = 0; i < ARM_AXIS_COUNT; ++i) {
         if (target[i] != next[i]) changed = true;
         target[i] = next[i];
     }
     target_trim = base_trim_us;
-    if (changed) plan_move();
+    if (changed) {
+        plan_move(carrying_frame);
+        /* 只延展本次曲线，不改变后续动作的限速和到位等待。 */
+        unsigned frames = (move_ms + PWM_FRAME_MS - 1U) / PWM_FRAME_MS;
+        if (move_frames && frames > move_frames) move_frames = frames;
+    }
     return true;
+}
+
+bool ArmServo_SetPose(uint8_t a, uint8_t b, uint8_t c, uint8_t d, int8_t base_trim_us)
+{
+    return set_pose(a, b, c, d, base_trim_us, false, 0);
+}
+
+bool ArmServo_SetBlockPose(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint16_t move_ms)
+{
+    return set_pose(a, b, c, d, 0, false, move_ms);
+}
+
+bool ArmServo_SetFrameCarryPose(uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+{
+    return set_pose(a, b, c, d, 0, true, 0);
 }
 
 bool ArmServo_AtTarget(void)
@@ -191,6 +236,16 @@ bool ArmServo_AtPose(uint8_t a, uint8_t b, uint8_t c, uint8_t d)
 {
     return ArmServo_AtTarget() && base_on && grip_on && trim == 0 &&
            angle[ARM_BASE] == a && angle[ARM_SHOULDER] == b && angle[ARM_ELBOW] == c && angle[ARM_GRIPPER] == d;
+}
+
+bool ArmServo_AtGripPose(uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+{
+    /* AtPose 已等待最后一帧装载。用期望角换算脉宽，避免把错误目标当作到位。 */
+    if (!ArmServo_AtPose(a, b, c, d) || target[ARM_GRIPPER] != d) return false;
+    TIM_TypeDef *timer = htim15.Instance;
+    return (timer->CR1 & TIM_CR1_CEN) && (timer->CCER & TIM_CCER_CC2E) &&
+           (timer->BDTR & TIM_BDTR_MOE) &&
+           __HAL_TIM_GET_COMPARE(&htim15, TIM_CHANNEL_2) == (uint32_t)angle_pulse_us(d);
 }
 
 bool ArmServo_AtHome(void)
@@ -240,7 +295,7 @@ void ArmServo_Process(void)
     if (state == ARM_OFF || state == ARM_HOME_PAUSED) return;
     if (move_frames) step_move(now);
     if (!move_frames && homing() && advance_home(now)) {
-        plan_move();
+        plan_move(false);
         write_pose(); /* 角度相同也可能需要首次启用云台或夹爪。 */
     }
 }

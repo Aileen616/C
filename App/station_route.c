@@ -33,13 +33,20 @@ static const StartPosition first_start = FROM_ORIGIN;
 
 typedef enum { MARKER_ARMED, ON_MARKER, BETWEEN_MARKERS } MarkerPhase;
 
-/* 从起点沿引导线计数。每行依次为取块侧、放框后的待抓侧。 */
-typedef struct { PickSide side; PickFinish finish; } PickStop;
-static const PickStop pick_stops[] = {
-    {PICK_RIGHT, READY_AT_HOME2}, {PICK_LEFT, READY_AT_HOME1},
-    {PICK_RIGHT, READY_AT_HOME2}, {PICK_LEFT, READY_AT_HOME2}
+/* 从第一站开始。抬升 A 由取块侧决定。动作时间只用于插值，不含到位等待。
+ * 五次曲线峰值加速度正比于行程 / 时间²。按上一版各轴同阶段的峰值加速度
+ * 和现有峰值速度上限离线取最短整帧时长，肩肘共用两轴所需的较长时间。 */
+#define BLOCK_STOP(side, finish, b, c, a, lift, bin, back, home) \
+    {side, finish, b, c, a, lift, bin, back, home, "BIN HOLD " #a}
+static const PickStop pick_stops[STATION_FIFTH] = {
+    /* 取块侧    放完回位        B   C  框上A   抬升  转框 转回  回位 (ms) */
+    BLOCK_STOP(PICK_RIGHT, READY_AT_HOME2,   71, 29, 102, 1180, 560, 700, 1120),
+    BLOCK_STOP(PICK_LEFT,  READY_AT_HOME1,   71, 29,  80, 1180, 580, 700, 1120),
+    BLOCK_STOP(PICK_RIGHT, READY_AT_HOME2,   90, 51, 101, 1000, 580, 680,  940),
+    BLOCK_STOP(PICK_LEFT,  READY_AT_HOME2,   90, 51,  82, 1000, 580, 580,  940),
+    BLOCK_STOP(PICK_LEFT,  FINAL_DROP_HOME1, 90, 51,  82, 1000, 580, 680,  940)
 };
-enum { PICK_STOP_COUNT = sizeof(pick_stops) / sizeof(pick_stops[0]) };
+#undef BLOCK_STOP
 
 enum {
     PERIOD_MS = 10, MAX_STEP_MS = 45, FRESH_LINE_MS = 45, LOST_LINE_MS = 55,
@@ -62,7 +69,6 @@ static const float first_approach_mm = 85.0f;
 static const float first_bend_to_station_mm = 205.0f;
 static const float straight_base_mm_s = 210.0f;
 static const float curve_base_mm_s = 155.0f;
-static const float fifth_turn_tolerance_deg = 3.0f;
 /* 横移前后的纵向坐标均以本站刹稳位置为零。单位分别为 mm、mm/s。 */
 static const float seek_forward_tolerance_mm = 1.0f;
 static const float seek_forward_gain = 5.0f, seek_forward_limit_mm_s = 18.0f;
@@ -344,7 +350,7 @@ static void check_repeat_start(uint32_t now)
 static void start_fifth_pick(void)
 {
     route.state = FIFTH_PICK;
-    AutoPick_Start(PICK_LEFT, FINAL_DROP_HOME1, K230_PICK_FIFTH);
+    AutoPick_Start(pick_stops[STATION_FIFTH - 1], K230_PICK_FIFTH);
 }
 
 static bool next_marker_is_stop(void)
@@ -388,7 +394,7 @@ static void launch_route(uint32_t now, LineReading line)
         route.state = SETTLING;
     } else if (route.start_position == FROM_GRIP_POSITION) {
         route.state = RIGHT_PICK;
-        AutoPick_Start(PICK_RIGHT, READY_AT_HOME2, K230_PICK_STANDARD);
+        AutoPick_Start(pick_stops[STATION_FIRST - 1], K230_PICK_STANDARD);
     } else {
         bool trial = route.start_position == FROM_TRIAL_CROSS;
         route.segment_ms = route.last_line_ms = now;
@@ -522,7 +528,7 @@ static void process_station_stop(uint32_t now, LineReading line, bool fresh)
     if (route.wide_frames < CROSS_FRAMES) return;
     if (route.target == STATION_SECOND) {
         finish(AT_TARGET);
-    } else if (route.stations_seen >= 1 && route.stations_seen <= PICK_STOP_COUNT) {
+    } else if (route.stations_seen >= STATION_FIRST && route.stations_seen < STATION_FIFTH) {
         begin_station_detour(now);
     } else if (route.stations_seen == STATION_FIFTH) {
         detour.recorded = false;
@@ -568,7 +574,10 @@ static void detour_drive(float forward, float left, uint32_t elapsed)
 {
     if (detour.braking) LineFollow_PrepareRestart();
     detour.braking = false;
-    if (!LineFollow_DriveMap(forward, left, elapsed)) finish(DRIVE_FAULT);
+    bool seeking = route.state == SEEK_THREE || route.state == SETTLE_THREE;
+    bool ok = seeking ? LineFollow_DriveMap(forward, left, elapsed)
+                      : LineFollow_DriveRecovery(forward, left, elapsed);
+    if (!ok) finish(DRIVE_FAULT);
 }
 
 static void detour_brake(void)
@@ -793,7 +802,7 @@ static void process_detour(uint32_t now, uint8_t black_mask, bool fresh, uint32_
         AutoPick_PrepareVision(K230_PICK_STANDARD);
         if (!AutoPick_Placing()) {
             route.state = STATION_PICK;
-            AutoPick_Start(detour.stop->side, detour.stop->finish, K230_PICK_STANDARD);
+            AutoPick_Start(*detour.stop, K230_PICK_STANDARD);
         }
     } else if (route.state == STATION_PICK) {
         AutoPick_Process(elapsed);
@@ -855,14 +864,14 @@ static void turn_at_fifth(uint32_t now, uint32_t elapsed, float yaw_rate)
     if (!left) AutoPick_PrepareVision(K230_PICK_FIFTH);
     /* 沿转向取正，使左右转共用越界和停稳判据。 */
     float error = LineFollow_HeadingErrorDeg() * (left ? -1.0f : 1.0f);
-    if (route.state == WAIT_FIFTH_ARM && fabsf(error) > fifth_turn_tolerance_deg) {
+    if (route.state == WAIT_FIFTH_ARM && fabsf(error) > LINE_FOLLOW_TURN_TOLERANCE_DEG) {
         if (fabsf(error) > 12.0f) { finish(HEADING_ERROR); return; }
         route.segment_ms = now;
         route.state = FIFTH_TURN;
     }
     if (route.state != WAIT_FIFTH_ARM && now - route.segment_ms >= TURN_TIMEOUT_MS) { finish(TURN_TIMEOUT); return; }
     if (error > 102.0f || error < -12.0f) { finish(HEADING_ERROR); return; }
-    if (fabsf(error) > fifth_turn_tolerance_deg) {
+    if (fabsf(error) > LINE_FOLLOW_TURN_TOLERANCE_DEG) {
         route.settle_ms = now;
         if (!Motor_IsActive()) LineFollow_PrepareRestart();
         if (!LineFollow_TurnInPlace(elapsed)) finish(DRIVE_FAULT);

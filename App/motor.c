@@ -19,7 +19,7 @@ static const WheelPins wheels[MOTOR_WHEEL_COUNT] = {
     {BIN1_2_GPIO_Port, BIN1_2_Pin, BIN2_2_GPIO_Port, BIN2_2_Pin, TIM_CHANNEL_4, &htim8}  /* U8 右后 PC5/PD10，PB1，PC6/PC7 */
 };
 
-enum { RAMP_INTERVAL_MS = 10, RAMP_STEP_PERMILLE = 8, RETURN_STEP_PERMILLE = 32,
+enum { RAMP_INTERVAL_MS = 10, RAMP_STEP_PERMILLE = 8, TURN_STEP_PERMILLE = 16, RETURN_STEP_PERMILLE = 32,
        LINE_BRAKE_STEP_PERMILLE = 32, REVERSE_PAUSE_MS = 100 };
 static int16_t target[MOTOR_WHEEL_COUNT];
 static int16_t applied[MOTOR_WHEEL_COUNT];
@@ -130,6 +130,11 @@ bool Motor_SetWheelDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
 bool Motor_SetLineBrakeDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
 {
     return set_duty(duty, true, true, RAMP_STEP_PERMILLE);
+}
+
+bool Motor_SetTurnDuty(const int16_t duty[MOTOR_WHEEL_COUNT])
+{
+    return set_duty(duty, true, true, TURN_STEP_PERMILLE);
 }
 
 bool Motor_SetReturnDuty(const int16_t duty[MOTOR_WHEEL_COUNT])

@@ -26,6 +26,8 @@ let applying = false;
 let reading = false;
 
 const armRows = [...document.querySelectorAll(".arm-axis")];
+const armMin = [4, 0, 0, 0];
+const armMax = [179, 180, 180, 180];
 let armSupported = false, armEnabled = false, armMoving = false, armPending = false;
 let armAngles = null;
 
@@ -43,8 +45,8 @@ function renderArm(idle) {
   armRows.forEach((row, axis) => {
     const angle = armAngles && armEnabled ? armAngles[axis] : null;
     row.querySelector("output").textContent = angle === null ? "—" : angle + "°";
-    row.querySelector('[data-sign="-1"]').disabled = !canAdjust || angle <= 0;
-    row.querySelector('[data-sign="1"]').disabled = !canAdjust || angle >= 180;
+    row.querySelector('[data-sign="-1"]').disabled = !canAdjust || angle <= armMin[axis];
+    row.querySelector('[data-sign="1"]').disabled = !canAdjust || angle >= armMax[axis];
   });
 }
 
@@ -58,7 +60,7 @@ function sendArm(axis, angle) {
 armRows.forEach((row, axis) => {
   for (const button of row.querySelectorAll("button")) button.onclick = () => {
     const delta = Number(button.dataset.sign) * Number(find("arm-step").value);
-    sendArm(axis, Math.min(180, Math.max(0, armAngles[axis] + delta)));
+    sendArm(axis, Math.min(armMax[axis], Math.max(armMin[axis], armAngles[axis] + delta)));
   };
 });
 find("arm-home").onclick = () => sendArm(-1, 0);

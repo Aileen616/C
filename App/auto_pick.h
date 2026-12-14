@@ -9,8 +9,15 @@
 typedef enum { PICK_RIGHT, PICK_LEFT } PickSide;
 typedef enum { READY_AT_HOME1, READY_AT_HOME2, FINAL_DROP_HOME1 } PickFinish;
 
-/* side 指物块位于车身哪一侧。两侧共用视觉对中、夹取和放框流程。 */
-void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision);
+/* 抬升时云台保持抓取侧。转向框口、松爪和空爪转回均保持本站的肩肘角。 */
+typedef struct {
+    PickSide side;
+    PickFinish finish;
+    uint8_t shoulder, elbow, bin_base;
+    uint16_t lift_ms, bin_ms, return_ms, home_ms;
+    const char *bin_status;
+} PickStop;
+void AutoPick_Start(PickStop stop, K230PickMode vision);
 /* 第五块已放入车载物框，左转完成且回到 HOME1 后才调用。 */
 void AutoPick_StartFramePlacement(void);
 bool AutoPick_AligningFrame(void);

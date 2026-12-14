@@ -10,11 +10,11 @@
 
 enum {
     PICK_B = 160, PICK_C = 110,
-    BIN1_BASE = 96, BIN2_BASE = 85, CARRY_B = 78, CARRY_C = 45,
+    FRAME_CLEAR_B = 78, FRAME_CLEAR_C = 45,
     OPEN = 0, CLOSED = 50,
     /* 车前后对应图像横轴，与 K230 的 WINDOW_U 同步。 */
     FORE_WINDOW_PX = 16, SIDE_WINDOW_PX = 16, FIFTH_FORE_REENTER_PX = 24, BRAKE_MS = 220,
-    UNCOVER_STEP_MM = 6, STEP_TIMEOUT_MS = 1800, MAX_TRAVEL_MM = 300,
+    UNCOVER_STEP_MM = 6, STEP_TIMEOUT_MS = 1800, FIFTH_STEP_TIMEOUT_MS = 2400, MAX_TRAVEL_MM = 300,
     FIFTH_FINE_WINDOW_PX = 32, FIFTH_FINE_EXTRA_MM = 60, FIFTH_NO_GAIN_MM = 18,
     ALIGN_TIMEOUT_MS = 25000, SERVO_SETTLE_MS = 350,
     BIN_SETTLE_MS = 300, BIN_OPEN_HOLD_MS = 300,
@@ -28,8 +28,7 @@ typedef enum { IDLE, ALIGN, UNCOVER, LOWER, CLOSE, LIFT, TURN_TO_BIN, RELEASE,
 typedef enum { FORE_AFT, LEFT_RIGHT } AlignAxis;
 typedef struct {
     Phase phase;
-    PickSide side;
-    PickFinish finish;
+    PickStop stop;
     AlignAxis axis;
     const char *status;
     uint32_t align_since, since, braked, settled;
@@ -127,17 +126,17 @@ static bool request_settled_capture(void)
     return true;
 }
 
-void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision)
+void AutoPick_Start(PickStop stop, K230PickMode vision)
 {
     if (AutoPick_Active()) return;
     Motor_Stop();
-    if (!ArmServo_AtPose(pick_base(side), ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP)) {
+    if (!ArmServo_AtPose(pick_base(stop.side), ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP)) {
         K230_SetPickMode(K230_PICK_OFF);
-        job = (PickJob){ .phase = FAILED, .status = side == PICK_RIGHT ? "CHECK HOME" : "CHECK HOME2" };
+        job = (PickJob){ .phase = FAILED, .status = stop.side == PICK_RIGHT ? "CHECK HOME" : "CHECK HOME2" };
         return;
     }
     uint32_t now = HAL_GetTick();
-    job = (PickJob){ .phase = ALIGN, .side = side, .finish = finish, .status = "WAIT BLOCK", .align_since = now,
+    job = (PickJob){ .phase = ALIGN, .stop = stop, .status = "WAIT BLOCK", .align_since = now,
                      .fifth = vision == K230_PICK_FIFTH,
                      .started = now, .first_drive_ms = -1, .center_wait_ms = -1,
                      .braked = now - BRAKE_MS, .start_travel = LineFollow_PlanarMm() };
@@ -145,13 +144,18 @@ void AutoPick_Start(PickSide side, PickFinish finish, K230PickMode vision)
     job.capture_requested = request_settled_capture();
 }
 
-static void pose(Phase phase, int a, int b, int c, int d, const char *status, uint32_t now)
+static void begin_pose(Phase phase, bool accepted, const char *status, uint32_t now)
 {
-    if (!ArmServo_SetPose(a, b, c, d, 0)) { fail("ARM ERROR"); return; }
+    if (!accepted) { fail("ARM ERROR"); return; }
     job.phase = phase;
     job.status = status;
     job.since = now;
     job.settling = false;
+}
+
+static void pose(Phase phase, int a, int b, int c, int d, uint16_t move_ms, const char *status, uint32_t now)
+{
+    begin_pose(phase, ArmServo_SetBlockPose(a, b, c, d, move_ms), status, now);
 }
 
 static void brake(uint32_t now)
@@ -197,7 +201,11 @@ static void drive(float forward, float left, uint32_t now, uint32_t elapsed)
         left = fminf(12, fmaxf(-12, 2 * (job.segment_start.left - pos.left)));
     else
         forward = fminf(12, fmaxf(-12, 2 * (job.segment_start.forward - pos.forward)));
-    if (!LineFollow_DriveMap(forward, left, elapsed)) fail("DRIVE FAULT");
+    bool ok;
+    if (job.phase == FRAME_ALIGN) ok = LineFollow_DriveFrame(forward, left, elapsed);
+    else if (job.fifth) ok = LineFollow_DriveFifthPick(forward, left, elapsed);
+    else ok = LineFollow_DriveMap(forward, left, elapsed);
+    if (!ok) fail("DRIVE FAULT");
 }
 
 /* 视觉外环先启用比例项。输出是目标轮速混控前的车身速度（mm/s），
@@ -205,8 +213,9 @@ static void drive(float forward, float left, uint32_t now, uint32_t elapsed)
 static float pixel_speed(int error, AlignAxis axis)
 {
     const float pixels = (float)abs(error);
-    /* 近窗时横移使用较高的起步速度；远端沿用同一比例曲线。 */
-    const float min_mm_s = axis == LEFT_RIGHT ? 40.0f : 32.0f;
+    /* 第五站取块时已载重。只抬高近窗起步速度，放框任务另起 job。 */
+    const float min_mm_s = job.fifth ? (axis == LEFT_RIGHT ? 50.0f : 40.0f)
+                                    : (axis == LEFT_RIGHT ? 40.0f : 32.0f);
     float speed = 0.65f * pixels + 1.15f * fmaxf(0.0f, pixels - 40.0f);
     speed = fminf(120.0f, fmaxf(min_mm_s, speed));
     /* 返回与像素偏差反号的速度，调用处按相机安装方向映射。 */
@@ -256,9 +265,9 @@ static void observe(uint32_t now, uint32_t elapsed)
 
     if (p.color && job.color && p.color != job.color) { vision_failed("BLOCK CHANGED"); return; }
     if (p.color) job.color = p.color;
-    /* K230 的 P1 像素轴和 O2 提示以右侧安装姿态解释。云台转 180° 后两轴同时反号：
+    /* K230 的 P1 像素轴和 O2 提示以右侧安装姿态解释。切到左侧后两轴同时反号：
      * 左侧时，画面上、下、左、右分别对应车左、右、后、前。 */
-    const float camera_sign = job.side == PICK_RIGHT ? 1.0f : -1.0f;
+    const float camera_sign = job.stop.side == PICK_RIGHT ? 1.0f : -1.0f;
     if (view == K230_OCCLUDED) {
         /* 按可见部分提示移动，停车后用新帧决定下一步。 */
         job.stable = 0;
@@ -280,9 +289,11 @@ static void observe(uint32_t now, uint32_t elapsed)
             float progress = (here.forward - job.uncover_start.forward) * forward
                            + (here.left - job.uncover_start.left) * left;
             if (progress >= UNCOVER_STEP_MM) { brake(now); return; }
-            if (now - job.since >= STEP_TIMEOUT_MS || progress < -3.0f) { fail("ENC STEP FAIL"); return; }
+            uint32_t timeout = job.fifth ? FIFTH_STEP_TIMEOUT_MS : STEP_TIMEOUT_MS;
+            if (now - job.since >= timeout || progress < -3.0f) { fail("ENC STEP FAIL"); return; }
         }
-        drive(24.0f * forward, 24.0f * left, now, elapsed);
+        float speed = job.fifth ? 45.0f : 24.0f;
+        drive(speed * forward, speed * left, now, elapsed);
         return;
     }
 
@@ -331,34 +342,39 @@ static void observe(uint32_t now, uint32_t elapsed)
     if (!new_frame || !settled_frame(now, &p)) return;
     if (++job.stable < AUTO_PICK_READY_FRAMES) return;
     job.center_wait_ms = (int32_t)(now - (job.moves ? job.braked : job.started));
-    K230_SetPickMode(job.finish == FINAL_DROP_HOME1 ? K230_DROP_SCAN : K230_PICK_OFF);
-    pose(LOWER, pick_base(job.side), PICK_B, PICK_C, OPEN, "PICK LOWER", now);
+    K230_SetPickMode(job.stop.finish == FINAL_DROP_HOME1 ? K230_DROP_SCAN : K230_PICK_OFF);
+    pose(LOWER, pick_base(job.stop.side), PICK_B, PICK_C, OPEN, 0, "PICK LOWER", now);
 }
 
 /* 抓整框与抓物块的夹紧角不同。先抬肩、再转台，带载下放完成后单独松爪。 */
 typedef struct {
     uint8_t a, b, c, d;
     uint16_t hold_ms;
+    bool carry_turn;
     const char *status;
 } FramePose;
+#define ANGLE_TEXT_INNER(value) #value
+#define ANGLE_TEXT(value) ANGLE_TEXT_INNER(value)
 static const FramePose frame_path[] = {
-    {180, CARRY_B, CARRY_C,  0, 350, "FRAME CLEAR"},
-    { 92, CARRY_B, CARRY_C,  0, 350, "FRAME TURN 92"},
-    { 92,      90,      36,  0, 350, "FRAME LOWER"},
-    { 92,      90,      36, 80, 500, "FRAME GRIP"},
-    { 92,      70,      36, 80, 500, "FRAME LIFT"},
-    {180,      70,      36, 80, 500, "FRAME TURN 180"},
-    {180,     135,      86, 80, 500, "FRAME SET DOWN"},
-    {180,     135,      86,  0, 350, "FRAME RELEASE"}
+    {ARM_HOME_BASE, FRAME_CLEAR_B, FRAME_CLEAR_C, 0, 350, false, "FRAME CLEAR"},
+    {           92, FRAME_CLEAR_B, FRAME_CLEAR_C, 0, 350, false, "FRAME TURN 92"},
+    {           92,      90,      36,  0, 350, false, "FRAME LOWER"},
+    {           92,      90,      36, 80, 500, false, "FRAME GRIP"},
+    {           92,      70,      36, 80, 500, false, "FRAME LIFT"},
+    {ARM_HOME_BASE,      70,      36, 80, 500, true,  "FRAME TURN " ANGLE_TEXT(ARM_HOME_BASE)},
+    {ARM_HOME_BASE,     135,      86, 80, 500, false, "FRAME SET DOWN"},
+    {ARM_HOME_BASE,     135,      86,  0, 350, false, "FRAME RELEASE"}
 };
 
 void AutoPick_StartFramePlacement(void)
 {
-    if (!AutoPick_Completed() || job.finish != FINAL_DROP_HOME1 || !ArmServo_AtHome()) {
+    if (!AutoPick_Completed() || job.stop.finish != FINAL_DROP_HOME1 || !ArmServo_AtHome()) {
         fail("CHECK HOME1");
         return;
     }
     Motor_Stop();
+    /* 左转和 HOME1 均已完成。以此刻实际车头方向建系，换向和重新采图时不重置。 */
+    LineFollow_BeginRelativeTurn(0.0f);
     uint32_t now = HAL_GetTick();
     job = (PickJob){.phase = FRAME_ALIGN, .frame_job = true, .status = "WAIT FRAME",
                     .started = now, .braked = now, .start_travel = LineFollow_PlanarMm()};
@@ -368,7 +384,9 @@ void AutoPick_StartFramePlacement(void)
 static void next_frame_pose(uint32_t now)
 {
     const FramePose *p = &frame_path[job.frame_step++];
-    pose(FRAME_ARM, p->a, p->b, p->c, p->d, p->status, now);
+    bool accepted = p->carry_turn ? ArmServo_SetFrameCarryPose(p->a, p->b, p->c, p->d)
+                                  : ArmServo_SetPose(p->a, p->b, p->c, p->d, 0);
+    begin_pose(FRAME_ARM, accepted, p->status, now);
 }
 
 static void process_frame_arm(uint32_t now)
@@ -382,7 +400,10 @@ static void process_frame_arm(uint32_t now)
         return;
     }
     if (now - job.since > (uint32_t)ARM_TRAVEL_TIMEOUT_MS + p->hold_ms) { fail("ARM TIMEOUT"); return; }
-    if (!ArmServo_AtPose(p->a, p->b, p->c, p->d)) {
+    bool grip_changed = job.frame_step > 1 && p->d != p[-1].d;
+    bool at_pose = grip_changed ? ArmServo_AtGripPose(p->a, p->b, p->c, p->d)
+                                : ArmServo_AtPose(p->a, p->b, p->c, p->d);
+    if (!at_pose) {
         job.settling = false;
         return;
     }
@@ -486,17 +507,21 @@ void AutoPick_Process(uint32_t elapsed)
         }
         observe(now, elapsed);
     } else {
-        const uint8_t bin_base = job.side == PICK_RIGHT ? BIN1_BASE : BIN2_BASE;
-        const bool home1 = job.finish != READY_AT_HOME2;
+        const uint8_t base = pick_base(job.stop.side), bin_base = job.stop.bin_base;
+        const uint8_t b = job.stop.shoulder, c = job.stop.elbow;
+        const bool home1 = job.stop.finish != READY_AT_HOME2;
         const uint8_t home_base = home1 ? ARM_HOME_BASE : ARM_HOME2_BASE;
         uint32_t hold_ms = SERVO_SETTLE_MS;
         bool at_pose;
-        if (job.phase == TURN_TO_BIN || job.phase == RELEASE) {
+        if (job.phase == CLOSE) {
+            at_pose = ArmServo_AtGripPose(base, PICK_B, PICK_C, CLOSED);
+        } else if (job.phase == TURN_TO_BIN || job.phase == RELEASE) {
             bool opening = job.phase == RELEASE;
-            at_pose = ArmServo_AtPose(bin_base, CARRY_B, CARRY_C, opening ? OPEN : CLOSED);
+            at_pose = opening ? ArmServo_AtGripPose(bin_base, b, c, OPEN)
+                              : ArmServo_AtPose(bin_base, b, c, CLOSED);
             hold_ms = opening ? BIN_OPEN_HOLD_MS : BIN_SETTLE_MS;
             if (opening) job.status = at_pose ? "BIN OPEN HOLD" : "BIN RELEASE";
-            else if (at_pose) job.status = job.side == PICK_RIGHT ? "BIN HOLD 96" : "BIN HOLD 85";
+            else if (at_pose) job.status = job.stop.bin_status;
             else job.status = "TURN TO BIN";
         } else if (job.phase == SET_HOME) {
             at_pose = ArmServo_AtPose(home_base, ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP);
@@ -510,22 +535,22 @@ void AutoPick_Process(uint32_t elapsed)
         }
         if (!job.settling) { job.settled = now; job.settling = true; }
         if (now - job.settled < hold_ms) return;
-        if (job.phase == LOWER) pose(CLOSE, pick_base(job.side), PICK_B, PICK_C, CLOSED, "PICK CLOSE", now);
-        else if (job.phase == CLOSE) pose(LIFT, pick_base(job.side), CARRY_B, CARRY_C, CLOSED, "PICK LIFT", now);
+        if (job.phase == LOWER) pose(CLOSE, base, PICK_B, PICK_C, CLOSED, 0, "PICK CLOSE", now);
+        else if (job.phase == CLOSE) pose(LIFT, base, b, c, CLOSED, job.stop.lift_ms, "PICK LIFT", now);
         else if (job.phase == LIFT) {
-            pose(TURN_TO_BIN, bin_base, CARRY_B, CARRY_C, CLOSED, "TURN TO BIN", now);
-            if (job.phase == TURN_TO_BIN && job.finish != FINAL_DROP_HOME1) K230_SetPickMode(K230_PICK_DROP);
-        } else if (job.phase == TURN_TO_BIN) pose(RELEASE, bin_base, CARRY_B, CARRY_C, OPEN, "BIN RELEASE", now);
+            pose(TURN_TO_BIN, bin_base, b, c, CLOSED, job.stop.bin_ms, "TURN TO BIN", now);
+            if (job.phase == TURN_TO_BIN && job.stop.finish != FINAL_DROP_HOME1) K230_SetPickMode(K230_PICK_DROP);
+        } else if (job.phase == TURN_TO_BIN) pose(RELEASE, bin_base, b, c, OPEN, 0, "BIN RELEASE", now);
         else if (job.phase == RELEASE)
-            pose(TURN_TO_HOME, home_base, CARRY_B, CARRY_C, OPEN,
+            pose(TURN_TO_HOME, home_base, b, c, OPEN, job.stop.return_ms,
                  home1 ? "TURN TO HOME1" : "TURN TO HOME2", now);
         else if (job.phase == TURN_TO_HOME)
-            pose(SET_HOME, home_base, ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP,
+            pose(SET_HOME, home_base, ARM_HOME_SHOULDER, ARM_HOME_ELBOW, ARM_HOME_GRIP, job.stop.home_ms,
                  home1 ? "SET HOME1" : "SET HOME2", now);
         else {
             job.phase = DONE;
             job.status = home1 ? "HOME1 READY" : "HOME2 READY";
-            if (job.finish == FINAL_DROP_HOME1) K230_SetPickMode(K230_DROP_HOME1);
+            if (job.stop.finish == FINAL_DROP_HOME1) K230_SetPickMode(K230_DROP_HOME1);
             else if (K230_InDropMode()) K230_SetPickMode(K230_PICK_OFF);
         }
     }
