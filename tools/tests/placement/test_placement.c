@@ -129,9 +129,9 @@ static void check_block_poses(void)
     };
     /* 下探、夹紧、抬升、转框、松爪、转回、回位。单位 ms，不含 PWM 装载。 */
     const uint16_t motion_ms[][7] = {
-        {100,640,1180,560,640,700,1120}, {100,640,1180,580,640,700,1120},
-        {100,640,1000,580,640,680,940},  {100,640,1000,580,640,580,940},
-        {100,640,1000,580,640,680,940}
+        {100,680,1180,560,680,700,1120}, {100,680,1180,580,680,700,1120},
+        {100,680,1000,580,680,680,940},  {100,680,1000,580,680,580,940},
+        {100,680,1000,580,680,680,940}
     };
     ArmServo_Home();
     for (unsigned n=0; n<1500 && !ArmServo_AtHome(); ++n) advance(10);
@@ -139,8 +139,8 @@ static void check_block_poses(void)
     for (unsigned i=0; i<5; ++i) {
         const uint8_t *p=expected[i];
         const uint8_t path[][4] = {
-            {p[0],160,110,0}, {p[0],160,110,50}, {p[0],p[1],p[2],50},
-            {p[3],p[1],p[2],50}, {p[3],p[1],p[2],0},
+            {p[0],160,110,0}, {p[0],160,110,54}, {p[0],p[1],p[2],54},
+            {p[3],p[1],p[2],54}, {p[3],p[1],p[2],0},
             {p[4],p[1],p[2],0}, {p[4],155,105,0}
         };
         route.stations_seen=i+1;
@@ -173,6 +173,8 @@ static void check_block_poses(void)
             }
             assert(step && !memcmp(goal,path[step-1],4));
             assert(ArmServo_AtTarget() == (tick-started >= motion_ms[i][step-1]+20U));
+            if (step>=2 && step<=4 && ArmServo_AtTarget())
+                assert(htim15.pulse[TIM_CHANNEL_2]==1100);
             if (step==4 && ArmServo_AtTarget()) {
                 char status[24];
                 snprintf(status,sizeof(status),"BIN HOLD %u",(unsigned)p[3]);
@@ -216,7 +218,7 @@ static void interrupt_grip(uint8_t grip, unsigned hold_ms)
     uint32_t expected=500U + grip*2000U/180U;
     assert(*pulse==expected);
     advance(100);
-    *pulse=grip ? 500 : 1055;
+    *pulse=grip ? 500 : 1100;
     advance(hold_ms+10);
     assert(ArmServo_GetTarget(after) && !memcmp(before,after,sizeof(before)) && AutoPick_Active());
     *pulse=expected;
@@ -272,8 +274,8 @@ static void start(unsigned turn_ms)
     bool checked_close = false, checked_open = false;
     for (int i=0; i<1600 && route.state!=PLACE_FRAME; ++i) {
         advance(10);
-        if (!checked_close && ArmServo_AtPose(4,160,110,50)) {
-            interrupt_grip(50,350);
+        if (!checked_close && ArmServo_AtPose(4,160,110,54)) {
+            interrupt_grip(54,350);
             assert(!turn_start && !AutoPick_Placing());
             checked_close = true;
         }

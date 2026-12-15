@@ -9,9 +9,14 @@ static const float tracking_speed_scale = 1.45f;
 static const float tracking_side_accel = 600.0f;
 enum { PRECISION_DUTY_LIMIT = 240 };
 typedef struct { float min_mm_s; uint32_t timeout_ms; } StallLimit;
-static const StallLimit normal_stall = {25.0f, 750};
-/* 第五站载重横移时，航向修正会把部分轮速压低。只对这次取块放宽。 */
+static const StallLimit normal_stall = {25.0f, 2000};
+/* 第五站取块沿用独立的轮速门槛和超时。 */
 static const StallLimit fifth_pick_stall = {35.0f, 1500};
+enum { ASSIST_DELAY_MS = 150, ASSIST_RAMP_MS = 150, ASSIST_MAX_PERMILLE = 60 };
+typedef struct {
+    uint16_t slow_ms;
+    bool rolling;
+} WheelAssist;
 static struct {
     uint16_t count[MOTOR_WHEEL_COUNT];
     uint32_t still_ms[MOTOR_WHEEL_COUNT];
@@ -19,6 +24,8 @@ static struct {
     int direction[MOTOR_WHEEL_COUNT];
     float distance, forward_mm, planar_mm, yaw, yaw_rate, reference_yaw, side_trim;
     float tracking_side_speed;
+    float previous_forward;
+    WheelAssist assist[MOTOR_WHEEL_COUNT];
     RoutePosition position;
     uint32_t gyro_ms;
     bool have_gyro;
@@ -183,11 +190,35 @@ void LineFollow_PrepareRestart(void)
     memset(motion.still_ms, 0, sizeof(motion.still_ms));
     memset(motion.integral, 0, sizeof(motion.integral));
     memset(motion.direction, 0, sizeof(motion.direction));
+    memset(motion.assist, 0, sizeof(motion.assist));
+    motion.previous_forward = 0;
     motion.side_trim = 0;
     motion.tracking_side_speed = 0;
 }
 
-static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed, int duty_limit)
+/* 只给已正常滚动、随后持续掉速的轮子补力。补偿不进入积分，恢复即撤销。 */
+static float assist_duty(unsigned i, float target, uint32_t elapsed, float forward)
+{
+    WheelAssist *a = &motion.assist[i];
+    if (forward <= 0 || target < normal_stall.min_mm_s) {
+        *a = (WheelAssist){0};
+        return 0;
+    }
+    float speed = motion.speed[i];
+    if (speed >= 0.70f * target) a->rolling = true;
+    if (!a->rolling || forward < motion.previous_forward ||
+        speed >= 0.45f * target || speed >= 55.0f) {
+        a->slow_ms = 0;
+        return 0;
+    }
+    uint32_t ms = a->slow_ms + elapsed;
+    if (ms > ASSIST_DELAY_MS + ASSIST_RAMP_MS) ms = ASSIST_DELAY_MS + ASSIST_RAMP_MS;
+    a->slow_ms = (uint16_t)ms;
+    if (ms <= ASSIST_DELAY_MS) return 0;
+    return (ms - ASSIST_DELAY_MS) * ((float)ASSIST_MAX_PERMILLE / ASSIST_RAMP_MS);
+}
+
+static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed, int duty_limit, float assist)
 {
     int direction = target < 0 ? -1 : 1;
     float magnitude = direction * target;
@@ -202,11 +233,11 @@ static int16_t wheel_duty(unsigned i, float target, uint32_t elapsed, int duty_l
     float error = magnitude - direction * motion.speed[i];
     motion.integral[i] = limit(motion.integral[i] + 0.003f * elapsed * error, -55, 75);
     float demand = 35.0f + 0.9f * magnitude + 0.65f * error + motion.integral[i];
-    return direction * (int16_t)limit(demand, 0, duty_limit);
+    return direction * (int16_t)limit(demand + assist, 0, duty_limit);
 }
 
 static bool drive_targets(const float target[MOTOR_WHEEL_COUNT], uint32_t elapsed, int duty_limit,
-                          bool (*apply)(const int16_t *), StallLimit stall)
+                          bool (*apply)(const int16_t *), StallLimit stall, float assist_forward)
 {
     int16_t duty[MOTOR_WHEEL_COUNT];
     for (unsigned i = 0; i < MOTOR_WHEEL_COUNT; ++i) {
@@ -217,8 +248,10 @@ static bool drive_targets(const float target[MOTOR_WHEEL_COUNT], uint32_t elapse
 #endif
             return false;
         }
-        duty[i] = wheel_duty(i, target[i], elapsed, duty_limit);
+        float assist = assist_duty(i, target[i], elapsed, assist_forward);
+        duty[i] = wheel_duty(i, target[i], elapsed, duty_limit, assist);
     }
+    motion.previous_forward = assist_forward;
     bool ok = apply(duty);
 #ifdef H7_FIFTH_PICK_DEBUG
     record_wheels(target, !ok, -1);
@@ -227,7 +260,7 @@ static bool drive_targets(const float target[MOTOR_WHEEL_COUNT], uint32_t elapse
 }
 
 static bool drive_wheels(float forward, float side, float turn, uint32_t elapsed, int duty_limit,
-                         bool (*apply)(const int16_t *), StallLimit stall)
+                         bool (*apply)(const int16_t *), StallLimit stall, bool tracking)
 {
     const float target[MOTOR_WHEEL_COUNT] = {
         [MOTOR_FRONT_LEFT]  = forward - side - turn,
@@ -235,7 +268,9 @@ static bool drive_wheels(float forward, float side, float turn, uint32_t elapsed
         [MOTOR_FRONT_RIGHT] = forward + side + turn,
         [MOTOR_REAR_RIGHT]  = forward - side + turn
     };
-    return drive_targets(target, elapsed, duty_limit, apply, stall);
+    /* 窄线直行可带轻微纠偏。转弯、侧移及独立对准不补力。 */
+    bool straight = tracking && fabsf(side) <= 35.0f && fabsf(turn) <= 20.0f;
+    return drive_targets(target, elapsed, duty_limit, apply, stall, straight ? forward : 0);
 }
 
 /* 航向误差比例、角速度阻尼。红框单独标定，避免随抓取参数一起改变。 */
@@ -269,7 +304,7 @@ static bool drive_body(float forward, float side, uint32_t elapsed, bool trackin
         side *= scale;
     }
     return drive_wheels(forward, side, turn, elapsed, duty_limit,
-                        line_braking ? Motor_SetLineBrakeDuty : Motor_SetWheelDuty, stall);
+                        line_braking ? Motor_SetLineBrakeDuty : Motor_SetWheelDuty, stall, tracking);
 }
 
 bool LineFollow_TurnInPlace(uint32_t elapsed)
@@ -280,7 +315,7 @@ bool LineFollow_TurnInPlace(uint32_t elapsed)
     if (fabsf(error) > LINE_FOLLOW_TURN_TOLERANCE_DEG && fabsf(turn) < 64.0f)
         turn = copysignf(64.0f, -error);
     turn = limit(turn - 2.4f * motion.yaw_rate, -280.0f, 280.0f);
-    return drive_wheels(0, 0, turn, elapsed, 360, Motor_SetTurnDuty, normal_stall);
+    return drive_wheels(0, 0, turn, elapsed, 360, Motor_SetTurnDuty, normal_stall, false);
 }
 
 static bool drive_map(float forward, float left, uint32_t elapsed, HeadingGains gains, StallLimit stall)
@@ -317,7 +352,7 @@ bool LineFollow_CenterOnLine(float left, uint32_t elapsed)
     float turn = heading_trim(pick_heading, LineFollow_HeadingErrorDeg(), 60.0f);
     motion.tracking_side_speed = 0;
     return drive_wheels(0, limit(left, -150, 150), turn, elapsed,
-                        MOTOR_MAX_DUTY_PERMILLE, Motor_SetReturnDuty, normal_stall);
+                        MOTOR_MAX_DUTY_PERMILLE, Motor_SetReturnDuty, normal_stall, false);
 }
 
 bool LineFollow_DiagonalToLine(float left, uint32_t elapsed)
@@ -331,7 +366,7 @@ bool LineFollow_DiagonalToLine(float left, uint32_t elapsed)
     target[left > 0 ? MOTOR_REAR_LEFT : MOTOR_FRONT_LEFT] = wheel_speed - trim;
     target[left > 0 ? MOTOR_FRONT_RIGHT : MOTOR_REAR_RIGHT] = wheel_speed + trim;
     motion.tracking_side_speed = 0;
-    return drive_targets(target, elapsed, MOTOR_MAX_DUTY_PERMILLE, Motor_SetReturnDuty, normal_stall);
+    return drive_targets(target, elapsed, MOTOR_MAX_DUTY_PERMILLE, Motor_SetReturnDuty, normal_stall, 0);
 }
 
 bool LineFollow_Drive(float forward, float offset, bool track_narrow_line, uint32_t elapsed)

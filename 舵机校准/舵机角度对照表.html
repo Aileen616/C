@@ -122,7 +122,7 @@
 <main>
   <header>
     <h1>H7 小车舵机角度对照表与校准记录</h1>
-    <p class="meta">整线版 PickDebug · <span title="固件 SHA-256 前 8 位">94d34819</span> · 2026 年 12 月 15 日</p>
+    <p class="meta">整线版 PickDebug · <span title="固件 SHA-256 前 8 位">a4f81876</span> · 2026 年 12 月 15 日</p>
     <p>按 <strong>A 云台／B 肩／C 肘／D 夹爪</strong> 列出指令角（°）。H7 核对指令和夹爪 PWM。实际到位情况需现场确认。</p>
     <nav aria-label="章节">
       <a href="#quick">常用姿态</a>
@@ -143,8 +143,8 @@
         <tbody>
           <tr><th scope="row">HOME1 · 右侧观察</th><td>179°</td><td>155°</td><td>105°</td><td>0°</td></tr>
           <tr><th scope="row">HOME2 · 左侧观察</th><td>4°</td><td>155°</td><td>105°</td><td>0°</td></tr>
-          <tr><th scope="row">右抓 · 1、3 站</th><td>179°</td><td>160°</td><td>110°</td><td>50°</td></tr>
-          <tr><th scope="row">左抓 · 2、4、5 站</th><td>4°</td><td>160°</td><td>110°</td><td>50°</td></tr>
+          <tr><th scope="row">右抓 · 1、3 站</th><td>179°</td><td>160°</td><td>110°</td><td>54°</td></tr>
+          <tr><th scope="row">左抓 · 2、4、5 站</th><td>4°</td><td>160°</td><td>110°</td><td>54°</td></tr>
           <tr><th scope="row">第 1 站 · 松爪放块</th><td>102°</td><td>71°</td><td>29°</td><td>0°</td></tr>
           <tr><th scope="row">第 2 站 · 松爪放块</th><td>80°</td><td>71°</td><td>29°</td><td>0°</td></tr>
           <tr><th scope="row">第 3 站 · 松爪放块</th><td>101°</td><td>90°</td><td>51°</td><td>0°</td></tr>
@@ -155,7 +155,7 @@
         </tbody>
       </table>
     </div>
-    <p class="note">云台朝左用 <strong>4°</strong>，朝右用 <strong>179°</strong>。夹爪张开用 <strong>0°</strong>，抓块用 <strong>50°</strong>，抓整框用 <strong>80°</strong>。手机「夹紧」快捷键为 60°。</p>
+    <p class="note">云台朝左用 <strong>4°</strong>，朝右用 <strong>179°</strong>。夹爪张开用 <strong>0°</strong>，抓块用 <strong>54°</strong>，抓整框用 <strong>80°</strong>。手机「夹紧」快捷键为 60°。</p>
   </section>
 
   <section id="axes">
@@ -168,7 +168,7 @@
           <tr><th scope="row">A 云台</th><td>H2</td><td>PB8</td><td>TIM4 CH3</td><td>4、80、82、92、101、102、179</td><td>各站放块角度见速查表，抓框用 92°。</td></tr>
           <tr><th scope="row">B 肩</th><td>H3</td><td>PB9</td><td>TIM4 CH4</td><td>65、70、71、78、90、130、135、155、160</td><td>B 增大，上臂顺时针转。</td></tr>
           <tr><th scope="row">C 肘</th><td>H4</td><td>PA2</td><td>TIM15 CH1</td><td>29、36、45、51、86、90、105、110、115</td><td>固定肩，C 增大时前臂逆时针转。</td></tr>
-          <tr><th scope="row">D 夹爪</th><td>H5</td><td>PA3</td><td>TIM15 CH2</td><td>0、50、60、80</td><td>张开、抓块、快捷夹紧、抓框。</td></tr>
+          <tr><th scope="row">D 夹爪</th><td>H5</td><td>PA3</td><td>TIM15 CH2</td><td>0、54、60、80</td><td>张开、抓块、快捷夹紧、抓框。</td></tr>
         </tbody>
       </table>
     </div>
@@ -176,8 +176,8 @@
     <div class="table-wrap" role="region" aria-label="常用指令角对应脉宽" tabindex="0">
       <table class="pwm" aria-label="常用指令角对应脉宽">
         <tbody>
-          <tr><th scope="row">指令角（°）</th><td class="num">0</td><td class="num">4</td><td class="num">29</td><td class="num">36</td><td class="num">45</td><td class="num">50</td><td class="num">51</td></tr>
-          <tr><th scope="row">脉宽（μs）</th><td class="num">500</td><td class="num">544</td><td class="num">822</td><td class="num">900</td><td class="num">1000</td><td class="num">1055</td><td class="num">1066</td></tr>
+          <tr><th scope="row">指令角（°）</th><td class="num">0</td><td class="num">4</td><td class="num">29</td><td class="num">36</td><td class="num">45</td><td class="num">51</td><td class="num">54</td></tr>
+          <tr><th scope="row">脉宽（μs）</th><td class="num">500</td><td class="num">544</td><td class="num">822</td><td class="num">900</td><td class="num">1000</td><td class="num">1066</td><td class="num">1100</td></tr>
           <tr><th scope="row">指令角（°）</th><td class="num">60</td><td class="num">65</td><td class="num">70</td><td class="num">71</td><td class="num">78</td><td class="num">80</td><td class="num">82</td></tr>
           <tr><th scope="row">脉宽（μs）</th><td class="num">1166</td><td class="num">1222</td><td class="num">1277</td><td class="num">1288</td><td class="num">1366</td><td class="num">1388</td><td class="num">1411</td></tr>
           <tr><th scope="row">指令角（°）</th><td class="num">86</td><td class="num">90</td><td class="num">92</td><td class="num">101</td><td class="num">102</td><td class="num">105</td><td class="num">110</td></tr>
@@ -224,9 +224,9 @@
         <tbody>
           <tr><th scope="row">观察对准</th><td>179／155／105／0</td><td>4／155／105／0</td><td>179／155／105／0</td><td>4／155／105／0</td><td>4／155／105／0</td><td>—</td></tr>
           <tr><th scope="row">下探、张爪</th><td>179／160／110／0</td><td>4／160／110／0</td><td>179／160／110／0</td><td>4／160／110／0</td><td>4／160／110／0</td><td>350</td></tr>
-          <tr><th scope="row">原位夹紧</th><td>179／160／110／50</td><td>4／160／110／50</td><td>179／160／110／50</td><td>4／160／110／50</td><td>4／160／110／50</td><td>350</td></tr>
-          <tr><th scope="row">抬起物块</th><td>179／71／29／50<small>1180 ms</small></td><td>4／71／29／50<small>1180 ms</small></td><td>179／90／51／50<small>1000 ms</small></td><td>4／90／51／50<small>1000 ms</small></td><td>4／90／51／50<small>1000 ms</small></td><td>350</td></tr>
-          <tr><th scope="row">转至框上</th><td>102／71／29／50<small>560 ms</small></td><td>80／71／29／50<small>580 ms</small></td><td>101／90／51／50<small>580 ms</small></td><td>82／90／51／50<small>580 ms</small></td><td>82／90／51／50<small>580 ms</small></td><td>300</td></tr>
+          <tr><th scope="row">原位夹紧</th><td>179／160／110／54</td><td>4／160／110／54</td><td>179／160／110／54</td><td>4／160／110／54</td><td>4／160／110／54</td><td>350</td></tr>
+          <tr><th scope="row">抬起物块</th><td>179／71／29／54<small>1180 ms</small></td><td>4／71／29／54<small>1180 ms</small></td><td>179／90／51／54<small>1000 ms</small></td><td>4／90／51／54<small>1000 ms</small></td><td>4／90／51／54<small>1000 ms</small></td><td>350</td></tr>
+          <tr><th scope="row">转至框上</th><td>102／71／29／54<small>560 ms</small></td><td>80／71／29／54<small>580 ms</small></td><td>101／90／51／54<small>580 ms</small></td><td>82／90／51／54<small>580 ms</small></td><td>82／90／51／54<small>580 ms</small></td><td>300</td></tr>
           <tr><th scope="row">框上松爪</th><td>102／71／29／0</td><td>80／71／29／0</td><td>101／90／51／0</td><td>82／90／51／0</td><td>82／90／51／0</td><td>300</td></tr>
           <tr><th scope="row">抬臂转回</th><td>4／71／29／0<small>700 ms</small></td><td>179／71／29／0<small>700 ms</small></td><td>4／90／51／0<small>680 ms</small></td><td>4／90／51／0<small>580 ms</small></td><td>179／90／51／0<small>680 ms</small></td><td>350</td></tr>
           <tr><th scope="row">恢复观察姿态</th><td>4／155／105／0<br>HOME2<small>1120 ms</small></td><td>179／155／105／0<br>HOME1<small>1120 ms</small></td><td>4／155／105／0<br>HOME2<small>940 ms</small></td><td>4／155／105／0<br>HOME2<small>940 ms</small></td><td>179／155／105／0<br>HOME1<small>940 ms</small></td><td>350</td></tr>
@@ -239,7 +239,7 @@
       <li><strong>第 1–4 站</strong>停车后侧移找三灯，提前开始识别物块。夹稳并开始抬升时，底盘开始回主线，机械臂继续转框、松爪和回位。</li>
       <li><strong>第 5 站</strong>底盘先右转 90°，K230 提前找物块，HOME2 和转向均到位后开始视觉对中。对中确认后、下探前启动红框预识别（V4）。夹稳转入抬升的同一控制周期，底盘开始左转 90°。放块并回 HOME1 后切到红框车体方向提示（V3）。左转和回位均完成后开始对准存放区（V6）。</li>
     </ul>
-    <p>夹爪没有位置反馈。抓放物块和物框时，H7 在到位等待期间持续核对指令姿态和夹爪 PWM。张开为 0°（500 μs），抓块为 50°（1055 μs），抓框为 80°（1388 μs）。若输出不符，恢复后重新计时，原动作超时仍有效。</p>
+    <p>夹爪没有位置反馈。抓放物块和物框时，H7 在到位等待期间持续核对指令姿态和夹爪 PWM。张开为 0°（500 μs），抓块为 54°（1100 μs），抓框为 80°（1388 μs）。若输出不符，恢复后重新计时，原动作超时仍有效。</p>
     <h3 id="frame">存放区整框搬运</h3>
     <p>下边出画，上、左、右三边清晰。红框横向中点在 310–330 像素之间（黄线间距 20 像素，含两端），可见比例 76%–80%，停稳后连续 3 帧合格。对准时以左转和回 HOME1 完成后的车头方向为基准，用陀螺仪纠偏。确认对准后，底盘停稳再执行以下 8 步。</p>
     <div class="table-wrap" role="region" aria-label="存放区物框搬运角度" tabindex="0">
@@ -265,7 +265,7 @@
   <section id="manual" class="new-page">
     <h2>手动调角与现场校准</h2>
     <ul>
-      <li>停车后在手机点「启用并回位」，等待 HOME1 流程完成。单轴调节提供 1°、5°、10° 步长，其他三轴沿用当前目标。复现自动抓块时手调 D 到 <strong>50°</strong>，抓物框时调到 <strong>80°</strong>。</li>
+      <li>停车后在手机点「启用并回位」，等待 HOME1 流程完成。单轴调节提供 1°、5°、10° 步长，其他三轴沿用当前目标。复现自动抓块时手调 D 到 <strong>54°</strong>，抓物框时调到 <strong>80°</strong>。</li>
       <li>「停住」保持已输出的指令角。首次回位中断且云台尚未建立参考时，撤去云台脉冲，肩肘保持支撑。再次回位从肩肘避让开始。</li>
       <li>静止调试时先确认轴向和 HOME，再分左右侧验证下探、夹紧和框上松爪。可先用较大步长接近目标，靠近物块和框口后换 1° 步长，记录带载实物位置和采用的指令角。</li>
       <li>机械臂按五次曲线平滑起停，每 20 ms 更新一次。云台峰值上限为 270°/s，带整框从 92° 转到 179° 时为 180°/s。肩、肘、夹爪峰值上限为 150°/s。五站分别按关节行程规划时长，肩肘同步到达，另留一帧装载 PWM。</li>
@@ -285,16 +285,16 @@
           <tr><th scope="row">左侧观察 HOME2</th><td class="pose">4／155／105／0</td><td></td><td></td><td></td><td></td><td></td></tr>
           <tr class="start"><th scope="row">右抓 · 下探张爪</th><td class="pose">179／160／110／0</td><td></td><td></td><td></td><td></td><td></td></tr>
           <tr><th scope="row">左抓 · 下探张爪</th><td class="pose">4／160／110／0</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">右抓 · 夹紧物块</th><td class="pose">179／160／110／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">左抓 · 夹紧物块</th><td class="pose">4／160／110／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr class="start"><th scope="row">第 1 站 · 抬升物块</th><td class="pose">179／71／29／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">第 2 站 · 抬升物块</th><td class="pose">4／71／29／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">第 3 站 · 抬升物块</th><td class="pose">179／90／51／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">第 4、5 站 · 抬升物块</th><td class="pose">4／90／51／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr class="start"><th scope="row">第 1 站 · 转至框上</th><td class="pose">102／71／29／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">第 2 站 · 转至框上</th><td class="pose">80／71／29／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">第 3 站 · 转至框上</th><td class="pose">101／90／51／50</td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><th scope="row">第 4、5 站 · 转至框上</th><td class="pose">82／90／51／50</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">右抓 · 夹紧物块</th><td class="pose">179／160／110／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">左抓 · 夹紧物块</th><td class="pose">4／160／110／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr class="start"><th scope="row">第 1 站 · 抬升物块</th><td class="pose">179／71／29／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">第 2 站 · 抬升物块</th><td class="pose">4／71／29／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">第 3 站 · 抬升物块</th><td class="pose">179／90／51／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">第 4、5 站 · 抬升物块</th><td class="pose">4／90／51／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr class="start"><th scope="row">第 1 站 · 转至框上</th><td class="pose">102／71／29／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">第 2 站 · 转至框上</th><td class="pose">80／71／29／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">第 3 站 · 转至框上</th><td class="pose">101／90／51／54</td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">第 4、5 站 · 转至框上</th><td class="pose">82／90／51／54</td><td></td><td></td><td></td><td></td><td></td></tr>
           <tr class="start"><th scope="row">第 1 站 · 框上松爪</th><td class="pose">102／71／29／0</td><td></td><td></td><td></td><td></td><td></td></tr>
           <tr><th scope="row">第 2 站 · 框上松爪</th><td class="pose">80／71／29／0</td><td></td><td></td><td></td><td></td><td></td></tr>
           <tr><th scope="row">第 3 站 · 框上松爪</th><td class="pose">101／90／51／0</td><td></td><td></td><td></td><td></td><td></td></tr>
